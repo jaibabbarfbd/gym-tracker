@@ -91,3 +91,70 @@ test('compareTut scores a set against the target time under tension', () => {
   assert.equal(L.compareTut({}, { tut: 35 }), null); // set not timed
   assert.equal(L.compareTut({ tut: 30 }, { w: 20 }), null); // no TUT goal
 });
+
+const me80 = { sex: 'm', age: 25, height: 178, weight: 80, activity: 'moderate' };
+
+test('bmr uses Mifflin-St Jeor', () => {
+  assert.equal(L.bmr(me80), 10 * 80 + 6.25 * 178 - 5 * 25 + 5); // 1792.5
+  assert.equal(L.bmr({ ...me80, sex: 'f' }), 1792.5 - 166);
+});
+
+test('suggestGoals: maintenance ± goal, protein by bodyweight, water 35 ml/kg', () => {
+  // maintenance 1792.5 × 1.55 = 2778 → 2800
+  assert.deepEqual(L.suggestGoals({ ...me80, goal: 'maintain' }), { cal: 2800, protein: 145, water: 2750, maint: 2800 });
+  assert.equal(L.suggestGoals({ ...me80, goal: 'cut' }).cal, 2200); // 2778 × 0.8 = 2223
+  assert.equal(L.suggestGoals({ ...me80, goal: 'cut' }).protein, 175); // 2.2 g/kg
+  assert.equal(L.suggestGoals({ ...me80, goal: 'bulk' }).cal, 3050); // 2778 × 1.1 = 3056
+  // Never below the floor.
+  assert.equal(L.suggestGoals({ sex: 'f', age: 60, height: 150, weight: 45, activity: 'little', goal: 'cut' }).cal, 1200);
+});
+
+test('weightTrend fits kg per week, and needs 3 weigh-ins over a week', () => {
+  const body = [
+    { date: '2026-11-01', weight: 81 },
+    { date: '2026-11-08', weight: 80.5 },
+    { date: '2026-11-15', weight: 80 },
+    { date: '2026-11-22', weight: 79.5 },
+  ];
+  assert.equal(L.weightTrend(body, '2026-11-22'), -0.5);
+  assert.equal(L.weightTrend(body.slice(0, 2), '2026-11-22', 60), null); // only 2 weigh-ins
+  assert.equal(L.weightTrend([{ date: '2026-11-20', weight: 80 }, { date: '2026-11-21', weight: 79 }, { date: '2026-11-22', weight: 80 }], '2026-11-22'), null); // 2 days
+  assert.equal(L.weightTrend(body, '2026-12-30'), null); // all older than 28 days
+});
+
+test('paceStatus compares the weekly change with the goal pace', () => {
+  assert.equal(L.paceStatus('cut', -0.5, 80), 'on'); // −0.625 %
+  assert.equal(L.paceStatus('cut', -1.2, 80), 'fast'); // −1.5 %
+  assert.equal(L.paceStatus('cut', -0.1, 80), 'slow');
+  assert.equal(L.paceStatus('cut', 0.2, 80), 'wrong');
+  assert.equal(L.paceStatus('bulk', 0.2, 80), 'on'); // +0.25 %
+  assert.equal(L.paceStatus('bulk', 0.6, 80), 'fast');
+  assert.equal(L.paceStatus('bulk', 0.05, 80), 'slow');
+  assert.equal(L.paceStatus('bulk', -0.3, 80), 'wrong');
+  assert.equal(L.paceStatus('maintain', 0.1, 80), 'on');
+  assert.equal(L.paceStatus('maintain', 0.5, 80), 'fast');
+});
+
+test('targetEta projects the date at the current pace', () => {
+  assert.equal(L.targetEta(80, 75, -0.5, '2026-12-01'), '2027-02-09'); // 10 weeks
+  assert.equal(L.targetEta(80, 75, 0.3, '2026-12-01'), null); // wrong way
+  assert.equal(L.targetEta(80, 85, 0.25, '2026-12-01'), '2027-04-20'); // 20 weeks
+  assert.equal(L.targetEta(80, 80, -0.5, '2026-12-01'), null);
+});
+
+test('strengthIndex averages each lift\'s gain over its first session, week by week', () => {
+  const workouts = [
+    { exId: 'bench', date: '2026-11-02', sets: [{ w: 60, r: 10 }] }, // e1RM 80
+    { exId: 'bench', date: '2026-11-09', sets: [{ w: 66, r: 10 }] }, // 88: +10 %
+    { exId: 'row', date: '2026-11-03', sets: [{ w: 30, r: 10 }] }, // 40
+    { exId: 'row', date: '2026-11-17', sets: [{ w: 33, r: 10 }] }, // 44: +10 %
+    { exId: 'curl', date: '2026-11-04', sets: [{ w: 10, r: 10 }] }, // one session only: left out
+    { exId: 'plank', date: '2026-11-05', sets: [{ t: 60 }] }, // not a weighted lift
+  ];
+  assert.deepEqual(L.strengthIndex(workouts, '2026-11-18', 4), [
+    { x: '2026-11-02', y: 0 }, // both lifts at their first session
+    { x: '2026-11-09', y: 5 }, // bench +10 %, row 0 %
+    { x: '2026-11-16', y: 10 }, // both +10 %
+  ]);
+  assert.deepEqual(L.strengthIndex([], '2026-11-18'), []);
+});

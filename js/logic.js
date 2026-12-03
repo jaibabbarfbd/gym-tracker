@@ -417,6 +417,38 @@
   }
 
   // Monday of the week containing `date`.
+  // Overall strength, week by week: for every weighted lift done in at least two sessions, its best
+  // estimated 1RM so far that week against its first session, averaged over the lifts, in %.
+  // → [{ x: week's Monday, y: % }] for the last `weeks` weeks (weeks before any data are left out).
+  function strengthIndex(workouts, today, weeks = 12) {
+    const byEx = new Map(); // exId → [{ date, v }] best e1RM per session date, sorted
+    for (const w of workouts) {
+      let v = 0;
+      for (const s of w.sets) if (s.w > 0 && s.r > 0 && !s.t) v = Math.max(v, e1rm(s.w, s.r));
+      if (!v) continue;
+      const list = byEx.get(w.exId) || [];
+      const same = list.find((x) => x.date === w.date);
+      if (same) same.v = Math.max(same.v, v);
+      else list.push({ date: w.date, v });
+      byEx.set(w.exId, list);
+    }
+    const lifts = [...byEx.values()].filter((l) => l.length >= 2).map((l) => l.sort((a, b) => a.date.localeCompare(b.date)));
+    const out = [];
+    const first = weekStart(today);
+    for (let i = weeks - 1; i >= 0; i--) {
+      const mon = addDays(first, -7 * i);
+      const end = addDays(mon, 6);
+      const pcts = [];
+      for (const l of lifts) {
+        if (l[0].date > end) continue;
+        const best = Math.max(...l.filter((x) => x.date <= end).map((x) => x.v));
+        pcts.push((best / l[0].v - 1) * 100);
+      }
+      if (pcts.length) out.push({ x: mon, y: round2(pcts.reduce((a, b) => a + b, 0) / pcts.length) });
+    }
+    return out;
+  }
+
   function weekStart(date) {
     const d = parseYmd(date);
     return addDays(date, -((d.getDay() + 6) % 7));
@@ -457,6 +489,68 @@
     const before = [...series].reverse().find((p) => p.x <= startDate) || series[0];
     if (before === latest) return null;
     return { change: round2(latest.y - before.y), from: before.x };
+  }
+
+  // ---------- Goal plan (cut / bulk / maintain) ----------
+  // Training days per week → activity multiplier for maintenance calories.
+  const ACTIVITY = { little: 1.2, light: 1.375, moderate: 1.55, very: 1.725 };
+
+  // Calories burned at rest a day (Mifflin-St Jeor). height cm, weight kg.
+  const bmr = ({ sex, age, height, weight }) => 10 * weight + 6.25 * height - 5 * age + (sex === 'f' ? -161 : 5);
+
+  // Suggested daily targets for a plan: maintenance (BMR × activity), −20 % to cut, +10 % to bulk.
+  function suggestGoals(plan) {
+    const maint = bmr(plan) * (ACTIVITY[plan.activity] || ACTIVITY.moderate);
+    const factor = { cut: 0.8, bulk: 1.1 }[plan.goal] || 1;
+    const floor = plan.sex === 'f' ? 1200 : 1500;
+    return {
+      cal: Math.max(floor, Math.round((maint * factor) / 50) * 50),
+      protein: Math.round((plan.weight * (plan.goal === 'cut' ? 2.2 : 1.8)) / 5) * 5,
+      water: Math.round((plan.weight * 35) / 250) * 250,
+      maint: Math.round(maint / 50) * 50,
+    };
+  }
+
+  // Healthy weekly weight change, as % of body weight: [slowest, fastest] and the aim.
+  const GOAL_PACE = {
+    cut: { min: -1, max: -0.25, aim: -0.5 },
+    bulk: { min: 0.1, max: 0.5, aim: 0.25 },
+    maintain: { min: -0.25, max: 0.25, aim: 0 },
+  };
+
+  // kg per week from a least-squares line through the weigh-ins of the last `days` days.
+  // null with fewer than 3 weigh-ins or under a week covered: a day's water swing isn't a trend.
+  function weightTrend(body, today, days = 28) {
+    const from = addDays(today, -days);
+    const pts = bodySeries(body, 'weight').filter((p) => p.x >= from && p.x <= today).map((p) => ({ d: daysBetween(from, p.x), y: p.y }));
+    if (pts.length < 3 || pts[pts.length - 1].d - pts[0].d < 7) return null;
+    const n = pts.length;
+    const mx = pts.reduce((a, p) => a + p.d, 0) / n;
+    const my = pts.reduce((a, p) => a + p.y, 0) / n;
+    const sxx = pts.reduce((a, p) => a + (p.d - mx) ** 2, 0);
+    const sxy = pts.reduce((a, p) => a + (p.d - mx) * (p.y - my), 0);
+    return round2((sxy / sxx) * 7);
+  }
+
+  // How a weekly change compares with the goal's healthy pace: 'on' | 'fast' | 'slow' | 'wrong'.
+  function paceStatus(goal, kgPerWeek, weight) {
+    const pace = GOAL_PACE[goal];
+    const pct = (kgPerWeek / weight) * 100;
+    if (goal === 'maintain') return pct > pace.max ? 'fast' : pct < pace.min ? 'wrong' : 'on';
+    const sign = goal === 'cut' ? -1 : 1;
+    const along = pct * sign; // positive = moving toward the goal
+    const [lo, hi] = goal === 'cut' ? [-pace.max, -pace.min] : [pace.min, pace.max];
+    if (along <= 0) return 'wrong';
+    if (along < lo) return 'slow';
+    if (along > hi) return 'fast';
+    return 'on';
+  }
+
+  // Date the target weight is reached at this pace, or null if not heading toward it.
+  function targetEta(weight, target, kgPerWeek, today) {
+    const togo = target - weight;
+    if (!kgPerWeek || Math.sign(togo) !== Math.sign(kgPerWeek) || !togo) return null;
+    return addDays(today, Math.ceil((togo / kgPerWeek) * 7));
   }
 
   // ---------- Weekly split ----------
@@ -846,7 +940,8 @@
     sha256Hex, makePassword, checkPassword,
     newSyncCode, normalizeSyncCode, syncTopic, workoutPayload, parseWorkoutPayload, statusPayload, parseStatus,
     streakInfo, streakNow, weeklySplit,
-    liftSeries, weekStart, weeklyVolume, dailySeries, bodySeries, bodyChange,
+    ACTIVITY, GOAL_PACE, bmr, suggestGoals, weightTrend, paceStatus, targetEta,
+    liftSeries, strengthIndex, weekStart, weeklyVolume, dailySeries, bodySeries, bodyChange,
     LOCAL_ONLY, splitChunks, joinChunks, hashOf, syncBase, merge3,
   };
   root.GymLogic = api;

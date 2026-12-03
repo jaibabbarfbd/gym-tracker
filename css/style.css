@@ -1096,3 +1096,28 @@ div.db-ask { display: grid; gap: 8px; justify-items: start; }
 /* Account: Continue with Google */
 .google-btn { display: flex; align-items: center; justify-content: center; gap: 10px; }
 .or-line { margin: 12px 0 4px; text-align: center; }
+
+/* Settings: grouped rows that open one at a time */
+.set-group { margin: 22px 4px 8px; font-size: 12.5px; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.set-row { margin-bottom: 8px; }
+.set-row .ex-head h3 { margin: 0 0 2px; }
+.set-ico { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: var(--fill-1); font-size: 18px; }
+.set-body > :first-child { margin-top: 0; }
+
+/* Goal questions (cut / bulk / maintain) */
+.goal-step { margin: -6px 0 10px; }
+.goal-choices { display: grid; gap: 10px; margin: 14px 0 6px; }
+.goal-choice { display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px; border: 1.5px solid transparent; border-radius: 18px; background: var(--fill-1); text-align: left; transition: border-color .2s, background .2s; }
+.goal-choice:active { background: var(--fill-2); }
+.goal-choice.active { border-color: var(--accent-line); background: var(--accent-soft); }
+.goal-choice .gi { font-size: 28px; }
+.goal-choice b { display: block; font-size: 16px; }
+.goal-foot { margin-top: 14px; }
+.goal-summary { margin-bottom: 14px; }
+.nudge .row { gap: 12px; }
+
+/* Progress: overview tiles and detail switch */
+.tiles-4 { grid-template-columns: repeat(2, 1fr); }
+.tiles-4 .tile b { font-size: 19px; }
+.chart-title { margin: 4px 0 2px; font-size: 15px; }
+.progress-tabs { margin: 4px 0 12px; }

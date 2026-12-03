@@ -36,6 +36,8 @@
       plans: [], // { id, name, type, ex: [exercise ids] }
       restTimer: { on: true, secs: 90 },
       tut: { on: false, trimStart: 3, trimEnd: 3 }, // time under tension: Start/Stop set timer, minus setup and re-rack
+      goalPlan: null, // { goal: cut|bulk|maintain, sex, age, height, weight, activity, target, start } from the goal questions
+      goalAsked: false, // goal questions answered or skipped (synced, so it's once per account)
       supps: [],
       suppLog: [],
       exCfg: {},
@@ -105,7 +107,7 @@
     foodGroup: 'indian', foodView: 'list', foodQuery: '', foodNote: '', web: null, productDraft: null, productNote: '', // food sheet
     unlocked: new Set(), hiddenAt: 0,
     friendsAt: 0, friendsBusy: false, // last time friends' statuses were fetched
-    progressEx: null, progressDaily: 'protein', // Progress tab choices
+    progressEx: null, progressDaily: 'protein', progressTab: 'body', // Progress tab choices
     nativeNotif: 'default', // app: Android notification permission, in notifState() terms
     cloudStatus: 'idle', cloudError: '', // account backup: 'idle' | 'syncing' | 'ok' | 'error'
   };
@@ -187,14 +189,18 @@
   }
 
   // ---------- Shared pieces ----------
-  function macroBar(label, val, goal, unit, cls) {
+  // `plan` (calories only): 'cut' flags going over the target, 'bulk' nudges to eat the rest.
+  function macroBar(label, val, goal, unit, cls, plan) {
     const pct = goal ? Math.min(100, (val / goal) * 100) : 0;
     const left = L.round2(goal - val);
-    const foot = left > 0 ? `${left} ${unit} to go` : `Goal hit 💪${left < 0 ? ` (+${-left} ${unit})` : ''}`;
+    let foot = left > 0 ? `${left} ${unit} to go` : `Goal hit 💪${left < 0 ? ` (+${-left} ${unit})` : ''}`;
+    let warn = false;
+    if (plan === 'cut' && left < 0) [foot, warn] = [`${-left} ${unit} over your cut target`, true];
+    else if (plan === 'bulk' && left > 0) foot = `${left} ${unit} more to keep bulking`;
     return `<div class="macro ${cls}">
       <div class="macro-row"><span>${label}</span><span><b>${val}</b> / ${goal} ${unit}</span></div>
       <div class="bar"><span style="width:${pct}%"></span></div>
-      <div class="muted small">${foot}</div>
+      <div class="small ${warn ? 'warn-text' : 'muted'}">${foot}</div>
     </div>`;
   }
 
@@ -681,11 +687,13 @@
 
       ${ringsCard(p, t)}
 
+      ${weighInNudge(p, t)}
+
       ${friendsCard(p)}
 
       <section class="card">
-        <div class="card-head"><h2>Nutrition</h2><button class="link" data-action="tab" data-tab="diet">Log meal →</button></div>
-        ${macroBar('Calories', tot.cal, p.goals.cal, 'kcal', 'cal')}
+        <div class="card-head"><h2>Nutrition${goalPill(p)}</h2><button class="link" data-action="tab" data-tab="diet">Log meal →</button></div>
+        ${macroBar('Calories', tot.cal, p.goals.cal, 'kcal', 'cal', p.goalPlan?.goal)}
         ${macroBar('Protein', tot.protein, p.goals.protein, 'g', 'protein')}
       </section>
 
@@ -703,7 +711,7 @@
       <section class="card">
         <div class="card-head"><h2>Gym membership</h2>${ms.state === 'none' ? '' : `<span class="pill ${ms.state}">${memberBadge}</span>`}</div>
         ${ms.state === 'none'
-          ? `<p class="muted">Add your fee expiry date and you'll see a warning here before it runs out.</p><button class="btn block" data-action="tab" data-tab="more">Set expiry date</button>`
+          ? `<p class="muted">Add your fee expiry date and you'll see a warning here before it runs out.</p><button class="btn block" data-action="tab" data-tab="more" data-open="gym">Set expiry date</button>`
           : `<p class="muted">Paid until ${L.fmtDate(m.end)}${m.fee ? ` · fee ${esc(m.fee)}` : ''}</p>`}
       </section>`;
   }
@@ -731,7 +739,7 @@
     return `<h1 class="page-title">Diet</h1>
       ${dateNav(d)}
       <section class="card">
-        ${macroBar('Calories', tot.cal, p.goals.cal, 'kcal', 'cal')}
+        ${macroBar('Calories', tot.cal, p.goals.cal, 'kcal', 'cal', p.goalPlan?.goal)}
         ${macroBar('Protein', tot.protein, p.goals.protein, 'g', 'protein')}
       </section>
 
@@ -983,6 +991,136 @@
       ${body}`;
   }
 
+  // ---------- Goal (cut / bulk / maintain) ----------
+  // Questions in a sheet (new users, and once for existing ones), then goal-aware Today and Progress.
+  const GOALS = { cut: ['🔥', 'Cut', 'Lose fat, keep your muscle'], bulk: ['💪', 'Bulk', 'Build muscle and strength'], maintain: ['⚖️', 'Maintain', 'Stay at this weight, get stronger'] };
+  const GOAL_ING = { cut: 'Cutting', bulk: 'Bulking', maintain: 'Maintaining' };
+  const ACTIVITY_DAYS = [['little', '0–1 days'], ['light', '1–3 days'], ['moderate', '3–5 days'], ['very', '6–7 days']];
+  const round1 = (n) => Math.round(n * 10) / 10;
+
+  const goalPill = (p) => (p.goalPlan ? ` <span class="pill">${GOALS[p.goalPlan.goal][0]} ${GOAL_ING[p.goalPlan.goal]}</span>` : '');
+
+  // Opens the goal questions once: not over the lock or sign-in screens, nor over another sheet.
+  function maybeAskGoal() {
+    const p = me();
+    if (!p || p.goalAsked || ui.goalShown || isLocked(p) || needsSignIn() || isSheetOpen()) return;
+    ui.goalShown = true;
+    ui.goalQ = { step: 1 };
+    openSheet(goalSheet());
+  }
+
+  function goalSheet() {
+    const p = me();
+    const q = ui.goalQ;
+    const prev = p.goalPlan || {};
+    const series = L.bodySeries(p.body, 'weight');
+    const head = (title) => `<div class="sheet-head"><h2 class="grow">${title}</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <div class="goal-step muted small">Step ${q.step} of 3</div>`;
+    const foot = `<div class="row goal-foot">
+        ${q.step > 1 ? '<button type="button" class="link" data-action="goal-back">← Back</button>' : ''}
+        <span class="grow"></span>
+        <button type="button" class="link small" data-action="goal-skip">Skip for now</button>
+      </div>`;
+    if (q.step === 1) {
+      return `${head('What\'s your goal?')}
+        <p class="muted">Your calories, protein and progress tracking are set up around it.</p>
+        <div class="goal-choices">${Object.entries(GOALS).map(([k, [icon, name, desc]]) => `
+          <button type="button" class="goal-choice ${(q.goal || prev.goal) === k ? 'active' : ''}" data-action="goal-pick" data-g="${k}">
+            <span class="gi" aria-hidden="true">${icon}</span><span class="grow"><b>${name}</b><span class="muted small">${desc}</span></span>
+          </button>`).join('')}</div>
+        ${foot}`;
+    }
+    if (q.step === 2) {
+      const v = (k, d = '') => q[k] ?? prev[k] ?? d;
+      const weight = v('weight', series.length ? series[series.length - 1].y : '');
+      return `${head('About you')}
+        <p class="muted small">Used to work out your calories. Stays in your account.</p>
+        <form data-form="goal-about" class="stack" autocomplete="off">
+          <div class="grid2">
+            <label>Sex<select name="sex" required>
+              <option value="m" ${v('sex') === 'm' ? 'selected' : ''}>Male</option>
+              <option value="f" ${v('sex') === 'f' ? 'selected' : ''}>Female</option>
+            </select></label>
+            <label>Age<input name="age" type="number" inputmode="numeric" min="13" max="90" value="${v('age')}" required></label>
+          </div>
+          <div class="grid2">
+            <label>Height (cm)<input name="height" type="number" inputmode="decimal" step="any" min="120" max="230" value="${v('height')}" required></label>
+            <label>Weight (kg)<input name="weight" type="number" inputmode="decimal" step="any" min="30" max="300" value="${weight}" required></label>
+          </div>
+          <label>Training days a week<select name="activity" required>${ACTIVITY_DAYS.map(([k, label]) => `<option value="${k}" ${v('activity', 'moderate') === k ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+          ${q.goal === 'maintain' ? '' : `<label>Target weight (kg, optional)<input name="target" type="number" inputmode="decimal" step="any" min="30" max="300" value="${v('target') ?? ''}" placeholder="${q.goal === 'cut' ? 'e.g. 72' : 'e.g. 80'}"></label>`}
+          <button class="btn primary block">Next</button>
+        </form>
+        ${foot}`;
+    }
+    const sug = L.suggestGoals(q);
+    const how = { cut: `about 20 % under your maintenance of ~${sug.maint} kcal, to lose around 0.5 % of your weight a week`, bulk: `about 10 % over your maintenance of ~${sug.maint} kcal, for a slow, lean gain`, maintain: 'your maintenance calories' }[q.goal];
+    return `${head('Your daily targets')}
+      <p class="muted small">Calories are ${how}. Protein is ${q.goal === 'cut' ? '2.2' : '1.8'} g per kg of bodyweight. Change anything you like.</p>
+      <form data-form="goal-finish" class="stack" autocomplete="off">
+        <div class="grid3">
+          <label>Calories<input name="cal" type="number" inputmode="numeric" min="800" max="10000" value="${sug.cal}" required></label>
+          <label>Protein (g)<input name="protein" type="number" inputmode="numeric" min="10" max="500" value="${sug.protein}" required></label>
+          <label>Water (ml)<input name="water" type="number" inputmode="numeric" min="500" max="10000" step="50" value="${sug.water}" required></label>
+        </div>
+        <button class="btn primary block">Start ${GOAL_ING[q.goal].toLowerCase()}</button>
+      </form>
+      ${foot}`;
+  }
+
+  // On Today when there's a goal but no weigh-in in the last week.
+  function weighInNudge(p, t) {
+    if (!p.goalPlan || p.body.some((b) => b.weight > 0 && b.date > L.addDays(t, -7))) return '';
+    const what = { cut: 'your cut', bulk: 'your bulk', maintain: 'your weight' }[p.goalPlan.goal];
+    return `<section class="card nudge">
+        <div class="row"><span class="grow">⚖️ Weigh in this week to track ${what}.</span>
+        <button class="btn small primary" data-action="weigh-in">Log weight</button></div>
+      </section>`;
+  }
+
+  const PACE_BADGE = { on: ['ok', 'On track ✓'], fast: ['due', 'Too fast'], slow: ['due', 'Too slow'], wrong: ['expired', 'Wrong way'] };
+  const PACE_TIP = {
+    cut: { on: 'Right on pace. Keep it up.', fast: 'Losing this fast can cost muscle: eat about 200 kcal more a day.', slow: 'Eat about 200 kcal less a day, or walk 2–3k more steps.', wrong: 'You\'re gaining. Check your logged calories against your target, and weigh in at the same time each morning.' },
+    bulk: { on: 'Right on pace. Keep it up.', fast: 'Gaining this fast is mostly fat: eat about 200 kcal less a day.', slow: 'Eat about 200 kcal more a day.', wrong: 'You\'re losing weight: eat about 300 kcal more a day.' },
+    maintain: { on: 'Steady. Keep it up.', fast: 'You\'re gaining: eat about 200 kcal less a day.', wrong: 'You\'re losing: eat about 200 kcal more a day.' },
+  };
+
+  // Progress: where you are against your goal, your pace this month, and when you'll hit the target.
+  function goalCard(p, t) {
+    const plan = p.goalPlan;
+    if (!plan) {
+      return `<section class="card"><h2>Your goal</h2>
+        <p class="muted">Choose cut, bulk or maintain and the app tracks your pace here.</p>
+        <button class="btn block" data-action="goal-redo">Set my goal</button></section>`;
+    }
+    const series = L.bodySeries(p.body, 'weight');
+    const now = series.length ? series[series.length - 1].y : plan.weight;
+    const trend = L.weightTrend(p.body, t);
+    const pace = L.GOAL_PACE[plan.goal];
+    const range = plan.goal === 'maintain'
+      ? `within ±${L.fmtW(round1(now * 0.0025))} kg a week`
+      : `${plan.goal === 'cut' ? 'lose' : 'gain'} ${L.fmtW(round1((now * Math.abs(plan.goal === 'cut' ? pace.max : pace.min)) / 100))}–${L.fmtW(round1((now * Math.abs(plan.goal === 'cut' ? pace.min : pace.max)) / 100))} kg a week`;
+    const status = trend == null ? null : L.paceStatus(plan.goal, trend, now);
+    let target = '';
+    if (plan.target) {
+      const togo = L.round2(plan.target - now);
+      const eta = trend == null ? null : L.targetEta(now, plan.target, trend, t);
+      target = Math.abs(togo) < 0.1
+        ? `<p>🎉 Target of ${L.fmtW(plan.target)} kg reached. Time for a new goal?</p>`
+        : `<p>🎯 <b>${L.fmtW(Math.abs(togo))} kg</b> to go to ${L.fmtW(plan.target)} kg${eta ? ` <span class="muted small">· about ${L.fmtDate(eta)} at this pace</span>` : ''}</p>`;
+    }
+    return `<section class="card" id="goal-card">
+      <div class="card-head"><h2>${GOALS[plan.goal][0]} ${GOAL_ING[plan.goal]}</h2>${status ? `<span class="pill ${PACE_BADGE[status][0]}">${PACE_BADGE[status][1]}</span>` : ''}</div>
+      <p><b>${L.fmtW(plan.weight)} → ${L.fmtW(now)} kg</b> <span class="muted small">${signed(L.round2(now - plan.weight), 'kg')} since ${L.fmtDate(plan.start)}</span></p>
+      ${status
+        ? `<p>This month: <b>${signed(trend, 'kg')} a week</b> <span class="muted small">(healthy: ${range})</span></p>
+           <p class="muted small">${PACE_TIP[plan.goal][status]}</p>`
+        : `<p class="muted small">Weigh in 3 or more times over a week to see your pace. Healthy: ${range}.</p>`}
+      ${target}
+      <button class="link small" data-action="goal-redo">Change goal</button>
+    </section>`;
+  }
+
   // ---------- Progress tab ----------
   const BODY_FIELDS = [['waist', 'Waist', 'cm'], ['chest', 'Chest', 'cm'], ['arms', 'Arms', 'cm'], ['thighs', 'Thighs', 'cm'], ['hips', 'Hips', 'cm'], ['fat', 'Body fat', '%']];
   const signed = (n, unit) => `${n > 0 ? '+' : n < 0 ? '−' : '±'}${L.fmtW(Math.abs(n))} ${unit}`;
@@ -1083,13 +1221,43 @@
     </section>`;
   }
 
+  // Progress at a glance: four numbers and the overall strength line (see L.strengthIndex).
+  function overviewCard(p, t) {
+    const from30 = L.addDays(t, -29);
+    const sessions = new Set(p.workouts.filter((w) => w.sets.length && w.date >= from30 && w.date <= t).map((w) => w.date)).size;
+    const index = L.strengthIndex(p.workouts, t, 12);
+    const strength = index.length ? index[index.length - 1].y : null;
+    const weight = L.bodyChange(p.body, 'weight', t, 30);
+    const days = L.dailySeries(14, t, (d) => L.dayTotals(p.meals, d).protein);
+    const proteinHit = days.filter((x) => x.y >= p.goals.protein).length;
+    const pct = (v) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${L.fmtW(Math.abs(Math.round(v * 10) / 10))} %`;
+    const tile = (label, value, sub) => `<div class="tile"><span class="muted small">${label}</span><b>${value}</b><span class="muted small">${sub}</span></div>`;
+    return `<section class="card">
+      <div class="card-head"><h2>Overview</h2><span class="streak ${myStreak(p).count ? 'on' : ''}">${streakText(myStreak(p).count)}</span></div>
+      <div class="tiles tiles-4">
+        ${tile('Workouts', sessions, 'last 30 days')}
+        ${tile('Strength', strength == null ? '–' : pct(strength), 'since you started')}
+        ${tile('Weight', weight ? signed(weight.change, 'kg') : '–', '30 days')}
+        ${tile('Protein goal', `${proteinHit}/14`, 'days hit')}
+      </div>
+      <h3 class="chart-title">Overall strength</h3>
+      <p class="muted small chart-caption">Average gain of all your weighted lifts (estimated 1-rep max) since each one's first session, week by week.</p>
+      ${index.length >= 2
+        ? GymCharts.line({ points: index, color: 'var(--accent)', fmtY: pct, label: 'Overall strength gain, last 12 weeks' })
+        : '<p class="muted small">Do the same lifts in two or more sessions and your overall strength line shows up here.</p>'}
+    </section>`;
+  }
+
+  const PROGRESS_TABS = { body: 'Body', strength: 'Strength', volume: 'Volume', food: 'Nutrition' };
   function progressView(p) {
     const t = today();
+    const k = PROGRESS_TABS[ui.progressTab] ? ui.progressTab : 'body';
+    const detail = { body: () => bodyCard(p, t), strength: () => liftCard(p), volume: () => volumeCard(p, t), food: () => dailyCard(p, t) }[k]();
     return `<h1 class="page-title">Progress</h1>
-      ${bodyCard(p, t)}
-      ${liftCard(p)}
-      ${volumeCard(p, t)}
-      ${dailyCard(p, t)}`;
+      ${overviewCard(p, t)}
+      ${goalCard(p, t)}
+      <div class="seg progress-tabs" role="group" aria-label="Details">${Object.entries(PROGRESS_TABS).map(([key, label]) => `<button class="seg-btn ${key === k ? 'active' : ''}" data-action="progress-tab" data-k="${key}" aria-pressed="${key === k}">${label}</button>`).join('')}</div>
+      ${detail}`;
   }
 
   function suppsView(p) {
@@ -1177,21 +1345,19 @@
     const others = db.profiles.filter((x) => x.id !== p.id);
 
     const theme = themePref();
+    const themeName = { dark: 'Dark', light: 'Light', system: 'Follows phone' }[theme];
+    const streak = myStreak(p).count;
     return `<h1 class="page-title">Settings</h1>
       ${accountCard()}
-      <section class="card">
-        <h2>Theme</h2>
-        <div class="seg" role="group" aria-label="Theme">${[['dark', '🌙 Dark'], ['light', '☀️ Light'], ['system', '📱 Phone']].map(([t, label]) => `<button class="seg-btn ${t === theme ? 'active' : ''}" data-action="theme" data-t="${t}" aria-pressed="${t === theme}">${label}</button>`).join('')}</div>
-        <p class="muted small">${theme === 'system' ? 'Follows your phone\'s light / dark setting.' : 'Phone = follow your phone\'s light / dark setting.'}</p>
-      </section>
-      <section class="card">
-        <div class="card-head"><h2>Friends</h2><span class="streak ${myStreak(p).count ? 'on' : ''}">${streakText(myStreak(p).count)}</span></div>
-        <p class="muted small">${p.friends.length ? `${plural(p.friends.length, 'friend')}${p.lead ? ' · 👑 you lead workouts' : ''}${followed(p) ? ` · syncing ${esc(followed(p).name)}'s workout` : ''}` : 'Add friends to see each other\'s streaks and sync workouts.'}</p>
-        <button class="btn primary block" data-action="open-friends">Friends & workout sync</button>
-      </section>
 
-      <section class="card">
-        <h2>Profile & daily goals</h2>
+      ${setGroup('You', [
+        setRow('goals', '🎯', 'Profile & daily goals', `${p.goalPlan ? `${GOAL_ING[p.goalPlan.goal]} · ` : `${esc(p.name)} · `}${g.cal} kcal · ${g.protein} g protein`, `
+        <div class="row goal-summary">
+          <span class="grow">${p.goalPlan
+            ? `${GOALS[p.goalPlan.goal][0]} <b>${GOAL_ING[p.goalPlan.goal]}</b>${p.goalPlan.target ? ` · target ${L.fmtW(p.goalPlan.target)} kg` : ''}`
+            : '<span class="muted">No goal set yet</span>'}</span>
+          <button type="button" class="btn small" data-action="goal-redo">${p.goalPlan ? 'Redo goal questions' : 'Set my goal'}</button>
+        </div>
         <form data-form="goals" class="stack">
           <label>Name<input name="name" autocomplete="off" value="${esc(p.name)}" required maxlength="24"></label>
           <div class="grid2">
@@ -1206,20 +1372,19 @@
           <button class="btn primary">Save</button>
         </form>
         <p class="muted small">Rule of thumb for lifters: 1.6–2.2 g protein per kg of bodyweight.</p>
-      </section>
+`),
+      ])}
 
-      <section class="card">
-        <h2>⏱ Rest timer</h2>
+      ${setGroup('Training', [
+        setRow('rest', '⏱', 'Rest timer', p.restTimer.on ? `On · ${L.fmtDur(p.restTimer.secs)} after each set` : 'Off', `
         <form data-form="rest-cfg" class="stack">
           <label class="switch"><input type="checkbox" name="on" ${p.restTimer.on ? 'checked' : ''}><span>Start a rest timer after each set</span></label>
           ${stepper('rest-secs', 'secs', 'Rest (seconds)', p.restTimer.secs, 15, 'inputmode="numeric" step="1" min="15" max="900" required')}
           <button class="btn primary">Save</button>
         </form>
         <p class="muted small">Common rests: 60–90 s for isolation work, 2–3 min for heavy compound lifts.</p>
-      </section>
-
-      <section class="card">
-        <h2>⏱ Time under tension</h2>
+`),
+        setRow('tut', '⏳', 'Time under tension', p.tut.on ? `On · trims ${p.tut.trimStart} s + ${p.tut.trimEnd} s` : 'Off', `
         <form data-form="tut-cfg" class="stack">
           <label class="switch"><input type="checkbox" name="on" ${p.tut.on ? 'checked' : ''}><span>Time each set with a Start set button</span></label>
           <div class="grid2">
@@ -1229,26 +1394,15 @@
           <button class="btn primary">Save</button>
         </form>
         <p class="muted small">Tap Start set, lift, tap Stop. The trims take off getting into position and re-racking, so only the working time counts. Each set then gets a time to beat next session.</p>
-      </section>
+`),
+        setRow('friends', '👥', 'Friends & workout sync', p.friends.length ? `${plural(p.friends.length, 'friend')}${streak ? ` · ${streakText(streak)}` : ''}` : 'See each other\'s streaks', `
+        <p class="muted small">${p.friends.length ? `${plural(p.friends.length, 'friend')}${p.lead ? ' · 👑 you lead workouts' : ''}${followed(p) ? ` · syncing ${esc(followed(p).name)}'s workout` : ''}` : 'Add friends to see each other\'s streaks and sync workouts.'}</p>
+        <button class="btn primary block" data-action="open-friends">Friends & workout sync</button>
+`),
+      ])}
 
-      <section class="card">
-        <h2>App lock</h2>
-        <p class="muted small">${p.pass
-          ? '🔒 The app asks for your password when it opens, or after 15 minutes in the background.'
-          : 'Optional: set a password so nobody else using your phone can open your data.'}</p>
-        <form data-form="password" class="stack" autocomplete="off">
-          ${p.pass ? '<label>Current password<input name="current" type="password" required autocomplete="current-password"></label>' : ''}
-          <div class="grid2">
-            <label>${p.pass ? 'New password' : 'Password'}<input name="next" type="password" minlength="4" maxlength="64" autocomplete="new-password" ${p.pass ? '' : 'required'}></label>
-            <label>Confirm<input name="confirm" type="password" maxlength="64" autocomplete="new-password" ${p.pass ? '' : 'required'}></label>
-          </div>
-          <button class="btn primary">${p.pass ? 'Change password' : 'Set password'}</button>
-        </form>
-        ${p.pass ? '<p class="muted small">To remove the password, enter the current one and leave the new fields empty.</p>' : '<p class="muted small">At least 4 characters. It can\'t be recovered if forgotten.</p>'}
-      </section>
-
-      <section class="card">
-        <h2>Gym membership</h2>
+      ${setGroup('Gym', [
+        setRow('gym', '🏋️', 'Gym membership', msText, `
         <p class="${ms.state === 'ok' || ms.state === 'none' ? 'muted' : 'warn-text'}">${msText}</p>
         <form data-form="membership" class="stack">
           <div class="grid2">
@@ -1263,15 +1417,30 @@
         </form>
         ${m.end ? `<button class="btn block" data-action="renew">Mark fees paid (+${plural(m.months, 'month')})</button>` : ''}
         ${m.payments.length ? `<div class="sub muted small">Payments</div><ul class="list compact">${m.payments.slice(0, 6).map((x) => `<li><span class="grow">${L.fmtDate(x.date)}</span><span class="muted small">${x.amount ? esc(x.amount) + ' · ' : ''}until ${L.fmtDate(x.until)}</span></li>`).join('')}</ul>` : ''}
-      </section>
+`),
+      ])}
 
-      <section class="card">
-        <h2>⌚ Watch & heart rate</h2>
-        ${watchSection()}
-      </section>
-
-      ${REMINDERS ? `<section class="card">
-        <h2>Reminders</h2>
+      ${setGroup('App', [
+        setRow('theme', '🌗', 'Theme', themeName, `
+        <div class="seg" role="group" aria-label="Theme">${[['dark', '🌙 Dark'], ['light', '☀️ Light'], ['system', '📱 Phone']].map(([t, label]) => `<button class="seg-btn ${t === theme ? 'active' : ''}" data-action="theme" data-t="${t}" aria-pressed="${t === theme}">${label}</button>`).join('')}</div>
+        <p class="muted small">${theme === 'system' ? 'Follows your phone\'s light / dark setting.' : 'Phone = follow your phone\'s light / dark setting.'}</p>
+`),
+        setRow('lock', '🔒', 'App lock', p.pass ? 'On' : 'Off', `
+        <p class="muted small">${p.pass
+          ? '🔒 The app asks for your password when it opens, or after 15 minutes in the background.'
+          : 'Optional: set a password so nobody else using your phone can open your data.'}</p>
+        <form data-form="password" class="stack" autocomplete="off">
+          ${p.pass ? '<label>Current password<input name="current" type="password" required autocomplete="current-password"></label>' : ''}
+          <div class="grid2">
+            <label>${p.pass ? 'New password' : 'Password'}<input name="next" type="password" minlength="4" maxlength="64" autocomplete="new-password" ${p.pass ? '' : 'required'}></label>
+            <label>Confirm<input name="confirm" type="password" maxlength="64" autocomplete="new-password" ${p.pass ? '' : 'required'}></label>
+          </div>
+          <button class="btn primary">${p.pass ? 'Change password' : 'Set password'}</button>
+        </form>
+        ${p.pass ? '<p class="muted small">To remove the password, enter the current one and leave the new fields empty.</p>' : '<p class="muted small">At least 4 characters. It can\'t be recovered if forgotten.</p>'}
+`),
+        setRow('watch', '⌚', 'Watch & heart rate', { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', lost: 'Connection lost' }[hrm.status] || '', watchSection()),
+        REMINDERS ? setRow('reminders', '🔔', 'Reminders', r.on ? `Water every ${r.every} min` : 'Water reminders off', `
         ${notifSection()}
         ${GymNative.isIos ? `<div class="sub-card">
           <h3>📱 iPhone Tips</h3>
@@ -1296,11 +1465,14 @@
           <p class="muted small">Browser PWAs pause background timers when closed or locked. Tap below to sync your water and supplement schedule directly to your phone's <b>Calendar app</b> (Apple Calendar / Google Calendar) — alarms will ring with sound even with your phone locked or the app completely closed!</p>
           <button class="btn primary block" data-action="ics">📲 Sync Alarms to Phone Calendar</button>
         </div>
-      </section>` : ''}
+`) : '',
+      ])}
 
-      <section class="card">
-        <h2>Backup</h2>
-        <p class="muted small">Your data lives on this phone only. Export a backup now and then; restoring one on a new phone also keeps your friend code, so friends stay connected.</p>
+      ${setGroup('Data', [
+        setRow('data', '💾', 'Backup & restore', db.cloud?.uid ? 'Backed up to your account' : 'Export or restore a file', `
+        <p class="muted small">${db.cloud?.uid
+          ? 'Your logs are backed up to your account automatically. You can also keep a file copy.'
+          : 'Your data lives on this phone only. Sign in at the top to back it up, or export a file now and then.'} Restoring a file on a new phone also keeps your friend code, so friends stay connected.</p>
         <div class="row">
           <button class="btn" data-action="export">Export backup</button>
           <label class="btn">Restore backup<input type="file" name="backup" accept="application/json,.json" data-import hidden></label>
@@ -1310,6 +1482,21 @@
             ${x.pass ? '' : `<button class="btn small" data-action="export-other" data-id="${x.id}">Export</button>`}
             <button class="btn small" data-action="remove-other" data-id="${x.id}">Remove</button></li>`).join('')}</ul>` : ''}
         <button class="link small danger" data-action="del-profile">Erase all my data</button>
+`),
+      ])}`;
+  }
+
+  // Settings: titled groups of rows; tapping a row opens it (one at a time, ui.setOpen).
+  const setGroup = (title, rows) => `<div class="set-group">${esc(title)}</div>${rows.join('')}`;
+  function setRow(key, icon, title, summary, body) {
+    const open = ui.setOpen === key;
+    return `<section class="card ex-card set-row ${open ? 'open' : ''}" id="set-${key}">
+        <button class="ex-head" data-action="set-open" data-k="${key}" aria-expanded="${open}">
+          <span class="set-ico" aria-hidden="true">${icon}</span>
+          <div class="grow"><h3>${title}</h3><div class="muted small">${summary}</div></div>
+          <span class="chev">${open ? '▴' : '▾'}</span>
+        </button>
+        ${open ? `<div class="set-body">${body}</div>` : ''}
       </section>`;
   }
 
@@ -1323,6 +1510,21 @@
         <button class="btn primary">Unlock</button>
       </form>
       <button class="link small danger forgot" data-action="forgot-pass">Forgot password?</button>
+    </section>`;
+  }
+
+  // First screen while accounts are on and nobody is signed in: sign in (or create an account)
+  // first, so logs are backed up from day one. Skipping lasts until the app is closed.
+  const needsSignIn = () => GymCloud.configured && !db.cloud?.uid && !ui.loginSkipped;
+  function signInView(p) {
+    return `<section class="onboard">
+      <img class="onboard-mark" src="icons/icon.svg" alt="" width="88" height="88">
+      <h1>${p ? `Welcome back, ${esc(p.name)}` : 'Train. Track. Progress.'}</h1>
+      <p class="muted">${p
+        ? 'Sign in so your logs are backed up. Change phones and everything comes back when you sign in.'
+        : 'Sign in to keep your workouts, meals and progress safe in your account, on any phone.'}</p>
+      <div class="card">${accountForm(false)}</div>
+      <button class="link" data-action="login-skip">${p ? 'Not now' : 'Use without an account'}</button>
     </section>`;
   }
 
@@ -1455,8 +1657,10 @@
     }
     if (w.status === 'loading') return '<li class="muted pad">🌐 Searching every brand online…</li>';
     if (w.status === 'error') return '<li class="muted pad">Couldn\'t search online right now (no internet, or the food database is busy). <button class="link" data-action="food-web">Try again</button></li>';
-    if (!w.items.length) return '<li class="muted pad">Nothing found online either. Tap <b>＋ Add a product</b> and copy it from the label.</li>';
-    return `<li class="pick-head">Online · Open Food Facts</li>${w.items.map((f, i) => foodRow(f, 'web', i)).join('')}`;
+    const whole = w.whole || [];
+    if (!w.items.length && !whole.length) return '<li class="muted pad">Nothing found online either. Tap <b>＋ Add a product</b> and copy it from the label.</li>';
+    return (whole.length ? `<li class="pick-head">Online · Whole foods (USDA, per 100 g)</li>${whole.map((f, i) => foodRow(f, 'web', i)).join('')}` : '')
+      + (w.items.length ? `<li class="pick-head">Online · Packaged (Open Food Facts)</li>${w.items.map((f, i) => foodRow(f, 'web', whole.length + i)).join('')}` : '');
   }
   // Online search starts by itself once the search has this many letters and you pause typing.
   const WEB_MIN = 3;
@@ -1545,6 +1749,8 @@
   const OFF_FIELDS = 'code,product_name,product_name_en,generic_name,brands,serving_size,serving_quantity,quantity,nutriments';
   // USDA's public demo key: limited per phone (IP), so it's only asked when Open Food Facts can't help.
   const USDA_SEARCH = 'https://api.nal.usda.gov/fdc/v1/foods/search?api_key=DEMO_KEY&dataType=Branded';
+  // Whole foods (raw and cooked ingredients, per 100 g), which Open Food Facts mostly lacks.
+  const USDA_WHOLE = 'https://api.nal.usda.gov/fdc/v1/foods/search?api_key=DEMO_KEY&dataType=Foundation,SR%20Legacy&pageSize=12';
   const complete = (f) => !!f && f.cal != null && f.protein != null;
 
   // fetch → { ok, json }, given up after 15 s or when `signal` aborts.
@@ -1562,17 +1768,22 @@
     }
   }
 
-  // Indian listings first, then worldwide. { status: 'done' | 'error' | 'aborted', items }
-  // A new search cancels the one still running; finished searches are remembered for the session.
+  // Packaged foods from Open Food Facts (Indian listings first, then worldwide) in `items`, and whole
+  // foods from USDA in `whole`, searched side by side. { status: 'done' | 'error' | 'aborted', items, whole }
+  // 'error' only when both failed. A new search cancels the one still running; finished searches are
+  // remembered for the session.
   const webCache = new Map();
   let webCtrl = null;
   async function searchFoodsOnline(q) {
     const key = q.trim().toLowerCase();
-    if (webCache.has(key)) return { status: 'done', items: webCache.get(key) };
+    if (webCache.has(key)) return { status: 'done', ...webCache.get(key) };
     webCtrl?.abort();
     const ctrl = (webCtrl = new AbortController());
+    // USDA's demo key allows a few dozen searches an hour per connection; past that it's skipped.
+    const wholeP = getJson(`${USDA_WHOLE}&query=${encodeURIComponent(q)}`, ctrl.signal)
+      .then(({ ok, json }) => (ok ? (json.foods || []).map(L.usdaFood).filter(complete).slice(0, 10) : null), () => null);
+    let items = null;
     try {
-      let items = [];
       for (const host of ['in', 'world']) {
         const { ok, json } = await getJson(`https://${host}.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=24&fields=${OFF_FIELDS}`, ctrl.signal);
         if (!ok) throw new Error('search failed');
@@ -1580,12 +1791,18 @@
         if (items.length) break;
       }
       items.sort((a, b) => complete(b) - complete(a)); // complete labels first
-      webCache.set(key, items);
-      return { status: 'done', items };
     } catch (e) {
-      return { status: ctrl.signal.aborted ? 'aborted' : 'error', items: [] };
+      items = null;
     }
+    const whole = await wholeP;
+    if (ctrl.signal.aborted) return { status: 'aborted', items: [], whole: [] };
+    if (!items && !whole) return { status: 'error', items: [], whole: [] };
+    const found = { items: items || [], whole: whole || [] };
+    if (items && whole) webCache.set(key, found); // a half-failed search is tried again next time
+    return { status: 'done', ...found };
   }
+  // Online results as listed: whole foods, then packaged. Rows point into this list by index.
+  const webList = () => [...(ui.web?.whole || []), ...(ui.web?.items || [])];
 
   // Open Food Facts by barcode, trying each way the code can be written (UPC-A / EAN-13 / UPC-E).
   // → { food, failed }: food is null when no listing has it; failed when the database couldn't be reached.
@@ -1878,9 +2095,12 @@
     const p = me();
     const chip = $('#profile-chip');
     const locked = !!p && isLocked(p);
-    $('#tabs').hidden = !p || locked;
-    chip.hidden = !p || locked;
-    if (!p) {
+    const signIn = !locked && needsSignIn();
+    $('#tabs').hidden = !p || locked || signIn;
+    chip.hidden = !p || locked || signIn;
+    if (signIn) {
+      $('#view').innerHTML = signInView(p);
+    } else if (!p) {
       $('#view').innerHTML = onboardingView();
     } else if (locked) {
       $('#view').innerHTML = lockView(p);
@@ -2458,6 +2678,7 @@
     render();
     await cloudSync();
     toast(ui.cloudStatus === 'ok' ? okText : `Signed in, but couldn't sync yet: ${esc(ui.cloudError)}`);
+    maybeAskGoal(); // after the sync, so an account that already answered isn't asked again
   }
 
   async function importFile(input) {
@@ -2760,7 +2981,14 @@
   const ACTIONS = {
     tab(el) {
       if (el.dataset.tab !== ui.tab) buzz(8);
+      if (el.dataset.open) ui.setOpen = el.dataset.open; // jump to a Settings section
       switchTab(el.dataset.tab);
+    },
+    'set-open'(el) {
+      const k = el.dataset.k;
+      ui.setOpen = ui.setOpen === k ? null : k;
+      render();
+      if (ui.setOpen) document.getElementById(`set-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     },
     day(el) {
       const d = L.addDays(ui.date, +el.dataset.n);
@@ -2877,6 +3105,14 @@
       save();
       openSheet(plansSheet(p));
     },
+    'weigh-in'() {
+      ui.progressTab = 'body';
+      switchTab('progress');
+    },
+    'progress-tab'(el) {
+      ui.progressTab = el.dataset.k;
+      render();
+    },
     'progress-daily'(el) {
       ui.progressDaily = el.dataset.k;
       render();
@@ -2925,7 +3161,7 @@
     'food-pick'(el) {
       const src = el.dataset.src;
       const i = +el.dataset.i;
-      const f = src === 'mine' ? me().products[i] : src === 'web' ? ui.web.items[i] : FOOD_LIST[i];
+      const f = src === 'mine' ? me().products[i] : src === 'web' ? webList()[i] : FOOD_LIST[i];
       if (f.cal == null || f.protein == null) return editProduct({ ...f }, 'Open Food Facts doesn\'t have its calories or protein. Copy them from the label once and it\'s saved for next time.');
       showFood({ ...f, src });
     },
@@ -2953,6 +3189,30 @@
       openSheet(`<div class="sheet-head"><h2 class="grow">Sign in</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
         <p class="muted">Your logs, goals and settings come back from your account.</p>
         ${accountForm(true)}`);
+    },
+    'login-skip'() {
+      ui.loginSkipped = true;
+      render();
+      maybeAskGoal();
+    },
+    'goal-pick'(el) {
+      ui.goalQ = { ...ui.goalQ, goal: el.dataset.g, step: 2 };
+      openSheet(goalSheet());
+    },
+    'goal-back'() {
+      ui.goalQ.step = Math.max(1, ui.goalQ.step - 1);
+      openSheet(goalSheet());
+    },
+    'goal-skip'() {
+      const p = me();
+      p.goalAsked = true;
+      save();
+      closeSheet();
+      toast('Set your goal any time in Settings → Profile & daily goals.', 4000);
+    },
+    'goal-redo'() {
+      ui.goalQ = { step: 1, goal: me().goalPlan?.goal };
+      openSheet(goalSheet());
     },
     'cloud-google'(el) {
       googleAuth(el);
@@ -3306,6 +3566,7 @@
       db.activeId = db.profiles[0].id;
       save();
       render();
+      maybeAskGoal();
     },
     unlock(f, fd) {
       const p = me();
@@ -3313,6 +3574,7 @@
         ui.unlocked.add(p.id);
         render();
         toast(`Welcome back, ${esc(p.name)} 💪`);
+        maybeAskGoal();
         return;
       }
       f.elements.pw.value = '';
@@ -3529,6 +3791,35 @@
       openSheet(plansSheet(p));
       toast(`📋 Saved "${esc(name)}" (${plural(ex.length, 'exercise')})`);
     },
+    'goal-about'(f, fd) {
+      const q = ui.goalQ;
+      const num = (k) => L.round2(+fd.get(k));
+      Object.assign(q, { sex: fd.get('sex') === 'f' ? 'f' : 'm', age: Math.round(+fd.get('age')), height: num('height'), weight: num('weight'), activity: fd.get('activity') });
+      q.target = fd.get('target') ? num('target') : null;
+      if (q.target && q.goal === 'cut' && q.target >= q.weight) return toast('For a cut, the target should be below your current weight.');
+      if (q.target && q.goal === 'bulk' && q.target <= q.weight) return toast('For a bulk, the target should be above your current weight.');
+      q.step = 3;
+      openSheet(goalSheet());
+    },
+    'goal-finish'(f, fd) {
+      const p = me();
+      const q = ui.goalQ;
+      const t = today();
+      for (const k of ['cal', 'protein', 'water']) {
+        const v = Math.round(+fd.get(k));
+        if (v > 0) p.goals[k] = v;
+      }
+      p.goalPlan = { goal: q.goal, sex: q.sex, age: q.age, height: q.height, weight: q.weight, activity: q.activity, target: q.target || null, start: t };
+      p.goalAsked = true;
+      // Today's weight goes into the body log, so the progress line starts here.
+      const entry = p.body.find((b) => b.date === t);
+      if (entry) entry.weight = q.weight;
+      else p.body.push({ id: uid(), date: t, weight: q.weight });
+      save();
+      closeSheet();
+      render();
+      toast(`${GOALS[q.goal][0]} ${GOAL_ING[q.goal]}: ${p.goals.cal} kcal and ${p.goals.protein} g protein a day. Progress tracks your pace.`, 5000);
+    },
     'tut-cfg'(f, fd) {
       const p = me();
       const trim = (k) => Math.min(15, Math.max(0, Math.round(+fd.get(k)) || 0));
@@ -3705,7 +3996,8 @@
   }
   checkReminders();
   syncTick();
-  setTimeout(cloudSync, 1000);
+  // Signed in: ask the goal questions after the first sync, which may bring the answer from another phone.
+  setTimeout(() => (db.cloud?.uid ? cloudSync() : Promise.resolve()).then(maybeAskGoal, maybeAskGoal), 1000);
   initNative();
   setInterval(() => {
     checkReminders();
