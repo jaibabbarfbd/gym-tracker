@@ -35,9 +35,12 @@
       body: [], // { id, date, weight, waist, chest, arms, thighs, hips, fat } one per date
       plans: [], // { id, name, type, ex: [exercise ids] }
       restTimer: { on: true, secs: 90 },
+      tut: { on: false, trimStart: 3, trimEnd: 3 }, // time under tension: Start/Stop set timer, minus setup and re-rack
       supps: [],
       suppLog: [],
       exCfg: {},
+      dumbbells: [], // kg weights the user said their gym has (logged ones are known anyway)
+      dbGaps: {}, // from kg → next kg: jumps the user confirmed have no dumbbell in between
       customEx: [],
       notified: { day: '', keys: {}, water: 0 },
     };
@@ -55,6 +58,7 @@
       notified: { ...d.notified, ...p.notified },
       pub: { ...d.pub, ...p.pub },
       restTimer: { ...d.restTimer, ...p.restTimer },
+      tut: { ...d.tut, ...p.tut },
     };
     // Phones linked with the old one-way sync code become friends: the leader keeps
     // their code as a friend code, the follower gets the leader as a friend.
@@ -123,6 +127,11 @@
   const allExercises = (p) => [...L.EXERCISES, ...p.customEx];
   const exById = (p, id) => allExercises(p).find((e) => e.id === id) || { id, name: 'Deleted exercise', group: '', fields: 'wr' };
   const fieldsOf = (ex) => (L.FIELDS.includes(ex?.fields) ? ex.fields : 'wr');
+  // Dumbbell exercises: the gym's known dumbbells and confirmed jumps (see L.overloadTargets).
+  // null for anything else.
+  const dbGym = (p, ex) => (L.isDumbbell(ex)
+    ? { weights: L.dumbbellWeights(p.workouts, (id) => L.isDumbbell(exById(p, id)), p.dumbbells || []), gaps: p.dbGaps || {} }
+    : null);
   // "60 kg × 8", "BW × 12", "1000 m in 4:05", "50 m @ 152 kg in 1:40", "1:05" (hold)
   function setText(s, ex) {
     const f = fieldsOf(ex);
@@ -759,9 +768,12 @@
     const label = w > 0 ? `${L.fmtW(w)} kg` : 'bodyweight';
     const { last, best } = L.repsAtWeight(p.workouts, entry.exId, w, entry.date);
     if (!last) return `No history at ${label} yet. New territory 💪`;
-    const cfg = L.exerciseCfg(exById(p, entry.exId), p.exCfg[entry.exId]);
+    const ex = exById(p, entry.exId);
+    const cfg = L.exerciseCfg(ex, p.exCfg[entry.exId]);
     const top = Math.max(...last.reps);
-    const tip = w > 0 && cfg.inc > 0 && top >= cfg.repMax ? ` Range topped out here, ready for ${L.fmtW(w + cfg.inc)} kg.` : '';
+    const t = w > 0 && top >= cfg.repMax ? L.overloadTargets({ sets: [{ w, r: top }] }, cfg, dbGym(p, ex))[0] : null;
+    const tip = t?.up ? ` Range topped out here, ready for ${t.ask === 'next' ? 'the next dumbbell up' : `${L.fmtW(t.w)} kg × ${t.r}`}.`
+      : t?.build ? ` Next dumbbell (${L.fmtW(t.build.w)} kg) is a big jump: build to ${t.build.at} reps here first.` : '';
     return `At ${label} on ${L.fmtDate(last.date)}: <b>${last.reps.join(', ')} reps</b>${best.r > top ? ` (best ever ${best.r})` : ''}.${tip}`;
   }
 
@@ -783,16 +795,42 @@
     return `${fields === 't' ? 'Longest' : 'Best'}: <b>${setText(best.set, ex)}</b> (${L.fmtDate(best.date)})`;
   }
 
+  // ---------- Time under tension (Settings → Time under tension) ----------
+  // Start set → Stop set; logging the set saves the time minus the setup and re-rack trims.
+  // Kept in memory only: a set doesn't outlive the app being closed.
+  function tutLabel(id) {
+    const r = ui.setRun?.id === id ? ui.setRun : null;
+    if (!r) return '▶ Start set';
+    const p = me();
+    if (!r.end) return `⏹ Stop set · ${L.fmtDur(Math.floor((Date.now() - r.start) / 1000))}`;
+    return `⏱ ${L.tutSecs(r.end - r.start, p.tut.trimStart, p.tut.trimEnd)}s under tension · tap to redo`;
+  }
+  function tickSet() {
+    const r = ui.setRun;
+    const el = r && $(`#tut-${r.id}`);
+    if (!el) return;
+    el.textContent = tutLabel(r.id);
+    el.classList.toggle('running', !r.end);
+  }
+  function stopSetTimer() {
+    clearInterval(ui.setTick);
+    ui.setTick = null;
+  }
+
   function exerciseCard(p, entry) {
     const ex = exById(p, entry.exId);
     const cfg = L.exerciseCfg(ex, p.exCfg[ex.id]);
     const f = cfg.fields;
     const lift = f === 'wr';
     const last = L.lastSession(p.workouts, ex.id, entry.date);
-    const targets = L.overloadTargets(last, cfg);
+    const gym = lift ? dbGym(p, ex) : null;
+    const targets = L.overloadTargets(last, cfg, gym);
+    const tutOn = lift && p.tut.on;
+    const tutText = (s) => (tutOn && s.tut != null ? ` · ⏱ ${s.tut}s` : '');
 
     if (ui.openEx !== entry.exId) {
-      const summary = entry.sets.length ? `${plural(entry.sets.length, 'set')} · best ${setText(topSet(entry.sets, ex), ex)}` : 'No sets yet';
+      const tutTotal = tutOn ? entry.sets.reduce((a, s) => a + (s.tut || 0), 0) : 0;
+      const summary = entry.sets.length ? `${plural(entry.sets.length, 'set')} · best ${setText(topSet(entry.sets, ex), ex)}${tutTotal ? ` · ⏱ ${L.fmtDur(tutTotal)} under tension` : ''}` : 'No sets yet';
       return `<section class="card ex-card" id="ex-${esc(entry.exId)}">
         <button class="ex-head" data-action="toggle-ex" data-ex="${esc(entry.exId)}">
           <div><h3>${esc(ex.name)}</h3><div class="muted small">${summary}</div></div><span class="chev">▾</span>
@@ -803,29 +841,58 @@
     // Prefill with the next set's goal; first time ever, use the exercise's defaults.
     const next = targets[entry.sets.length] || entry.sets[entry.sets.length - 1] || targets[targets.length - 1]
       || { w: ex.w ?? '', r: ex.r ?? '', d: ex.d ?? '', t: '' };
-    const bumped = targets.some((t) => t.up);
+    const bumped = targets.find((t) => t.up);
+    const build = targets.find((t) => t.build)?.build;
     const goalNote = lift
-      ? (bumped
-        ? `⬆ You hit ${cfg.repMax} reps last time, so add ${L.fmtW(cfg.inc)} kg and restart at ${cfg.repMin}.`
-        : `Beat each set by 1 rep. Reach ${cfg.repMax} reps and the weight goes up.`)
+      ? (build
+        ? `🧱 The next dumbbell, ${L.fmtW(build.w)} kg, is a big jump. Keep adding reps here: at ${build.at} reps you're ready for ${L.fmtW(build.w)} kg × ${build.r}.`
+        : bumped
+          ? (gym
+            ? `⬆ You hit ${cfg.repMax} reps last time, so move up to the next dumbbell${bumped.r < cfg.repMin ? `. It's a bigger jump than usual, so aim for ${bumped.r} reps there` : ` and restart at ${cfg.repMin}`}.`
+            : `⬆ You hit ${cfg.repMax} reps last time, so add ${L.fmtW(cfg.inc)} kg and restart at ${cfg.repMin}.`)
+          : `Beat each set by 1 rep. Reach ${cfg.repMax} reps and the weight goes up.`)
       : f === 't' ? 'Hold each one a little longer than last time.' : 'Same work, a little faster than last time.';
+    // Not sure what dumbbells the gym has: ask about the lightest unsure jump first.
+    const askI = targets.findIndex((t) => t.ask);
+    let askForm = '';
+    if (askI >= 0) {
+      const from = last.sets[askI].w;
+      const n = L.nextWeight(from, cfg.inc, gym);
+      askForm = n.ask === 'next'
+        ? `<form class="row db-ask" data-form="db-next" data-from="${from}" autocomplete="off">
+            <label class="grow small">What's the next dumbbell after ${L.fmtW(from)} kg at your gym?
+              <input name="w" type="number" inputmode="decimal" step="any" min="0" max="1000" value="${L.fmtW(n.w)}" required></label>
+            <button class="btn small primary">Save</button>
+          </form>`
+        : `<div class="db-ask">
+            <div class="small">Is there a dumbbell between ${L.fmtW(from)} and ${L.fmtW(n.w)} kg at your gym?</div>
+            <button type="button" class="btn small" data-action="db-nogap" data-from="${from}" data-to="${n.w}">No, ${L.fmtW(n.w)} kg is next</button>
+            <form class="row" data-form="db-next" data-from="${from}" data-to="${n.w}" autocomplete="off">
+              <input name="w" type="number" inputmode="decimal" step="any" min="0" max="1000" placeholder="Yes, the closest one (kg)" aria-label="Closest dumbbell after ${L.fmtW(from)} kg" required>
+              <button class="btn small primary">Save</button>
+            </form>
+          </div>`;
+    }
 
     const reference = last
       ? `<div class="ref">
           <div class="ref-label">Last time · ${L.fmtDate(last.date)} <span class="muted">(${L.relDay(last.date, entry.date)})</span></div>
-          <div class="sets-line">${last.sets.map((s) => `<span class="set-pill">${setText(s, ex)}</span>`).join('')}</div>
+          <div class="sets-line">${last.sets.map((s) => `<span class="set-pill">${setText(s, ex)}${tutText(s)}</span>`).join('')}</div>
         </div>
         <div class="ref goal">
           <div class="ref-label">🎯 Today's goal</div>
-          <div class="sets-line">${targets.map((t) => `<span class="set-pill goal ${t.up ? 'up' : ''}">${setText(t, ex)}${t.up ? ' ⬆' : ''}</span>`).join('')}</div>
-          <div class="muted small">${goalNote}</div>
+          <div class="sets-line">${targets.map((t) => `<span class="set-pill goal ${t.up ? 'up' : ''}">${setText(t, ex)}${t.up ? ' ⬆' : ''}${tutOn && t.tut ? ` · ⏱ ${t.tut}s+` : ''}</span>`).join('')}</div>
+          <div class="muted small">${goalNote}${tutOn && targets.some((t) => t.tut) ? ' ⏱ Also beat last time\'s time under tension.' : ''}</div>
+          ${askForm}
         </div>`
       : `<div class="ref"><div class="muted">First time logging this. Set a baseline and next session you'll get a target to beat.</div></div>`;
 
     const sets = entry.sets.map((s, i) => {
       const c = L.compareSet(s, targets[i], f);
       const badge = c ? `<span class="badge ${c}">${{ beat: 'Beat ▲', hit: 'Hit ✓', miss: 'Missed ▼' }[c]}</span>` : '';
-      return `<li><span class="set-no">${i + 1}</span><b class="grow">${setText(s, ex)}</b>${badge}
+      const ct = tutOn ? L.compareTut(s, targets[i]) : null;
+      const tutBadge = ct ? `<span class="badge ${ct}" title="Time under tension vs last time">⏱ ${{ beat: '▲', hit: '✓', miss: '▼' }[ct]}</span>` : '';
+      return `<li><span class="set-no">${i + 1}</span><b class="grow">${setText(s, ex)}${tutText(s)}</b>${badge}${tutBadge}
         <button class="icon-btn small" data-action="del-set" data-id="${entry.id}" data-i="${i}" aria-label="Delete set ${i + 1}">✕</button></li>`;
     }).join('');
 
@@ -835,7 +902,7 @@
     if (f.includes('d')) inputs.push(stepper(`d-${id}`, 'd', 'Distance (m)', next.d ?? '', (next.d || ex.d || 0) >= 400 ? 100 : 10, 'inputmode="numeric" step="1" min="1" max="100000" required'));
     if (f.includes('r')) inputs.push(stepper(`r-${id}`, 'r', ex.unit === 'cal' ? 'Calories' : 'Reps', next.r ?? '', 1, 'inputmode="numeric" step="1" min="1" max="1000" required'));
     if (f.includes('t')) inputs.push(stepper(`t-${id}`, 't', 'Time (m:ss)', next.t ? L.fmtDur(next.t) : '', 5, 'inputmode="numeric" placeholder="4:05" required data-time', 'text'));
-    const subtitle = lift ? `${cfg.repMin}–${cfg.repMax} reps${cfg.inc ? ` · +${L.fmtW(cfg.inc)} kg steps` : ''}` : f === 't' ? 'Time' : 'For time';
+    const subtitle = lift ? `${cfg.repMin}–${cfg.repMax} reps${cfg.inc ? (gym ? ' · next dumbbell up' : ` · +${L.fmtW(cfg.inc)} kg steps`) : ''}` : f === 't' ? 'Time' : 'For time';
 
     return `<section class="card ex-card open" id="ex-${esc(entry.exId)}">
       <button class="ex-head" data-action="toggle-ex" data-ex="${esc(entry.exId)}">
@@ -847,6 +914,7 @@
       ${sets ? `<ol class="set-list">${sets}</ol>` : ''}
       <form class="set-form" data-form="set" data-id="${id}" autocomplete="off">
         ${inputs.join('')}
+        ${tutOn ? `<button type="button" class="btn tut-btn${ui.setRun?.id === id && !ui.setRun.end ? ' running' : ''}" id="tut-${id}" data-action="tut-toggle" data-id="${id}">${tutLabel(id)}</button>` : ''}
         <button class="btn primary log-btn">Log set ${entry.sets.length + 1}</button>
       </form>
       <div class="hint small" id="hint-${id}">${lift ? weightHint(p, entry, next.w) : timedHint(p, entry, ex, f)}</div>
@@ -1151,6 +1219,19 @@
       </section>
 
       <section class="card">
+        <h2>⏱ Time under tension</h2>
+        <form data-form="tut-cfg" class="stack">
+          <label class="switch"><input type="checkbox" name="on" ${p.tut.on ? 'checked' : ''}><span>Time each set with a Start set button</span></label>
+          <div class="grid2">
+            ${stepper('tut-start', 'trimStart', 'Trim at start (s)', p.tut.trimStart, 1, 'inputmode="numeric" step="1" min="0" max="15" required')}
+            ${stepper('tut-end', 'trimEnd', 'Trim at end (s)', p.tut.trimEnd, 1, 'inputmode="numeric" step="1" min="0" max="15" required')}
+          </div>
+          <button class="btn primary">Save</button>
+        </form>
+        <p class="muted small">Tap Start set, lift, tap Stop. The trims take off getting into position and re-racking, so only the working time counts. Each set then gets a time to beat next session.</p>
+      </section>
+
+      <section class="card">
         <h2>App lock</h2>
         <p class="muted small">${p.pass
           ? '🔒 The app asks for your password when it opens, or after 15 minutes in the background.'
@@ -1254,6 +1335,7 @@
         <label>Your name<input name="a" required maxlength="24" placeholder="e.g. Jai" autocomplete="given-name"></label>
         <button class="btn primary">Let's go</button>
       </form>
+      ${googleBtn()}
       ${GymCloud.configured ? '<button class="btn block" data-action="cloud-signin-sheet">I already have an account: sign in</button>' : ''}
       <p class="muted small">Training with friends? Add them later to see each other's streaks and sync workouts.</p>
     </section>`;
@@ -1657,6 +1739,7 @@
   function exSettingsSheet(p, exId) {
     const ex = exById(p, exId);
     const cfg = L.exerciseCfg(ex, p.exCfg[exId]);
+    const avail = dbGym(p, ex)?.weights;
     return `<div class="sheet-head"><h2>${esc(ex.name)}</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
       <p class="muted small">Each session the goal is +1 rep per set. Once a set reaches the top of the range, the weight goes up by the step and reps drop back to the bottom.</p>
       <form data-form="ex-cfg" data-ex="${esc(exId)}" class="stack">
@@ -1665,6 +1748,8 @@
           <label>Max reps<input name="repMax" type="number" inputmode="numeric" min="1" max="100" value="${cfg.repMax}" required></label>
           <label>Step (kg)<input name="inc" type="number" inputmode="decimal" min="0" max="50" step="0.25" value="${cfg.inc}" required></label>
         </div>
+        ${avail ? `<label>Dumbbells at your gym (kg)<input name="dbs" inputmode="decimal" autocomplete="off" placeholder="e.g. 12.5, 15, 17.5" value="${esc((p.dumbbells || []).map(L.fmtW).join(', '))}"></label>
+        <p class="muted small">Dumbbell exercises step up to the next dumbbell your gym has. Known so far: ${avail.length ? avail.map(L.fmtW).join(', ') : 'none'} kg (weights you've logged count too). The step above is only used as a guess when no heavier one is known.</p>` : ''}
         <button class="btn primary">Save</button>
       </form>`;
   }
@@ -2182,8 +2267,8 @@
 
   // ---------- Account & cloud backup ----------
   // Signed in, every change is uploaded a few seconds later and other phones' changes are merged in
-  // (see GymLogic.merge3). db.cloud = { uid, email, rev, hashes, base, at }: where this phone last
-  // left the account, so the next sync only moves what changed.
+  // (see GymLogic.merge3). db.cloud = { uid, email, via, rev, hashes, base, at }: where this phone
+  // last left the account, so the next sync only moves what changed. via: 'google' or 'email'.
   let syncTimer = null;
   let syncRun = null;
 
@@ -2285,8 +2370,21 @@
     if (el) el.innerHTML = cloudLine();
   }
 
+  // Google sign-in works on the website and installed web app, not inside the Android app
+  // (Google refuses embedded web views; that needs a native sign-in plugin).
+  function googleBtn() {
+    if (!GymCloud.configured || GymNative.isNative) return '';
+    GymCloud.preload();
+    return `<button type="button" class="btn block google-btn" data-action="cloud-google">
+        <svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+        Continue with Google
+      </button>`;
+  }
+
   function accountForm(signInOnly) {
-    return `<form data-form="account" class="stack" autocomplete="on">
+    const google = googleBtn();
+    return `${google ? `${google}<div class="or-line muted small">or use your email</div>` : ''}
+      <form data-form="account" class="stack" autocomplete="on">
         <label>Email<input name="email" type="email" autocomplete="email" required maxlength="100"></label>
         <label>Password<input name="pw" type="password" autocomplete="${signInOnly ? 'current-password' : 'new-password'}" minlength="6" required></label>
         <div class="row">
@@ -2302,13 +2400,13 @@
     if (!db.cloud?.uid) {
       return `<section class="card" id="account-card">
         <h2>Account & backup</h2>
-        <p class="muted">Save your logs to an account with your email. Everything is backed up automatically, and you can sign in on another phone or on the website and carry on where you left off.</p>
+        <p class="muted">Save your logs to an account with Google or your email. Everything is backed up automatically, and if you change phones you just sign in and all your data comes back.</p>
         ${accountForm(false)}
       </section>`;
     }
     return `<section class="card" id="account-card">
       <div class="card-head"><h2>Account & backup</h2><span class="pill ok">☁️ On</span></div>
-      <p><b>${esc(db.cloud.email)}</b></p>
+      <p><b>${esc(db.cloud.email)}</b>${db.cloud.via === 'google' ? ' <span class="muted small">· Google</span>' : ''}</p>
       <p class="muted small" id="cloud-line">${cloudLine()}</p>
       <div class="row">
         <button class="btn grow" data-action="cloud-sync">Sync now</button>
@@ -2327,23 +2425,39 @@
     f.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     try {
       const user = create ? await GymCloud.signUp(email, pw) : await GymCloud.signIn(email, pw);
-      if (!me()) { // a new phone: start from an empty profile and let the account fill it in
-        const p = defaultProfile(email.split('@')[0].slice(0, 24));
-        db.profiles.push(p);
-        db.activeId = p.id;
-      }
-      db.cloud = { uid: user.uid, email: user.email, rev: 0, hashes: {}, base: {}, at: 0 };
-      save(false);
-      closeSheet();
-      render();
-      await cloudSync();
-      toast(ui.cloudStatus === 'ok'
-        ? (create ? '✅ Account created. Your logs are backed up.' : '✅ Signed in. Your logs are synced.')
-        : `Signed in, but couldn't sync yet: ${esc(ui.cloudError)}`);
+      await finishSignIn(user, 'email', email.split('@')[0], create ? '✅ Account created. Your logs are backed up.' : '✅ Signed in. Your logs are synced.');
     } catch (e) {
       toast(esc(GymCloud.errorText(e)), 5000);
       f.querySelectorAll('button').forEach((b) => { b.disabled = false; });
     }
+  }
+
+  async function googleAuth(btn) {
+    btn.disabled = true;
+    try {
+      const user = await GymCloud.signInWithGoogle();
+      const name = (user.displayName || user.email || 'Lifter').split(/[\s@]/)[0];
+      await finishSignIn(user, 'google', name, '✅ Signed in with Google. Your logs are synced.');
+    } catch (e) {
+      if (!GymCloud.cancelled(e)) toast(esc(GymCloud.errorText(e)), 5000);
+      btn.disabled = false;
+    }
+  }
+
+  // After any sign-in: a new phone starts from an empty profile that the account fills in;
+  // a phone with logs merges them into the account.
+  async function finishSignIn(user, via, name, okText) {
+    if (!me()) {
+      const p = defaultProfile(name.slice(0, 24) || 'Lifter');
+      db.profiles.push(p);
+      db.activeId = p.id;
+    }
+    db.cloud = { uid: user.uid, email: user.email, via, rev: 0, hashes: {}, base: {}, at: 0 };
+    save(false);
+    closeSheet();
+    render();
+    await cloudSync();
+    toast(ui.cloudStatus === 'ok' ? okText : `Signed in, but couldn't sync yet: ${esc(ui.cloudError)}`);
   }
 
   async function importFile(input) {
@@ -2840,6 +2954,9 @@
         <p class="muted">Your logs, goals and settings come back from your account.</p>
         ${accountForm(true)}`);
     },
+    'cloud-google'(el) {
+      googleAuth(el);
+    },
     'cloud-signup'() {
       cloudAuth(true);
     },
@@ -2887,7 +3004,9 @@
       openSheet(`<div class="sheet-head"><h2 class="grow">Delete account</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
         <p>This permanently deletes your account <b>${esc(db.cloud.email)}</b> and everything backed up in it. The logs on this phone are kept.</p>
         <form data-form="cloud-delete" class="stack">
-          <label>Your password<input name="pw" type="password" autocomplete="current-password" required></label>
+          ${db.cloud.via === 'google'
+            ? '<p class="muted small">Google will ask you to confirm it\'s you.</p>'
+            : '<label>Your password<input name="pw" type="password" autocomplete="current-password" required></label>'}
           <button class="btn danger block">Delete my account</button>
         </form>`);
     },
@@ -3001,6 +3120,26 @@
       else input.value = Math.max(input.name === 'w' ? 0 : 1, L.round2((+input.value || 0) + +el.dataset.d));
       input.dispatchEvent(new Event('input', { bubbles: true }));
       buzz(8);
+    },
+    'tut-toggle'(el) {
+      const id = el.dataset.id;
+      const r = ui.setRun;
+      stopSetTimer();
+      if (r?.id === id && !r.end) r.end = Date.now();
+      else {
+        ui.setRun = { id, start: Date.now() };
+        if (db.restRun) stopRest(); // the next set has started
+        ui.setTick = setInterval(tickSet, 250);
+      }
+      buzz(25);
+      tickSet();
+    },
+    'db-nogap'(el) {
+      const p = me();
+      p.dbGaps = { ...p.dbGaps, [+el.dataset.from]: +el.dataset.to };
+      save();
+      render();
+      toast(`Got it: after ${L.fmtW(+el.dataset.from)} kg comes ${L.fmtW(+el.dataset.to)} kg`);
     },
     'del-set'(el) {
       const entry = me().workouts.find((w) => w.id === el.dataset.id);
@@ -3258,7 +3397,14 @@
 
       const prevBest1rm = L.personalBests(p.workouts, entry.exId).best1rm;
       const prevAtWeight = L.repsAtWeight(p.workouts, entry.exId, w, L.addDays(entry.date, 1)).best;
-      entry.sets.push({ w, r });
+      const set = { w, r };
+      const run = ui.setRun?.id === entry.id ? ui.setRun : null;
+      if (run) {
+        if (p.tut.on) set.tut = L.tutSecs((run.end || Date.now()) - run.start, p.tut.trimStart, p.tut.trimEnd);
+        ui.setRun = null;
+        stopSetTimer();
+      }
+      entry.sets.push(set);
       save();
       render();
       buzz(25);
@@ -3319,9 +3465,22 @@
       const inc = L.round2(+fd.get('inc'));
       if (!(repMin > 0) || repMax < repMin || inc < 0) return toast('Max reps must be at least min reps.');
       me().exCfg[f.dataset.ex] = { repMin, repMax, inc };
+      if (fd.has('dbs')) me().dumbbells = [...new Set(String(fd.get('dbs')).split(/[\s,;]+/).map((x) => L.round2(+x)).filter((x) => x > 0))].sort((a, b) => a - b);
       save();
       closeSheet();
       render();
+    },
+    'db-next'(f, fd) {
+      const from = +f.dataset.from;
+      const to = f.dataset.to ? +f.dataset.to : Infinity;
+      const w = L.round2(+fd.get('w'));
+      if (!(w > from && w < to)) return toast(`Enter a weight above ${L.fmtW(from)} kg${isFinite(to) ? ` and below ${L.fmtW(to)} kg` : ''}.`);
+      const p = me();
+      p.dumbbells = [...new Set([...(p.dumbbells || []), w])].sort((a, b) => a - b);
+      p.dbGaps = { ...p.dbGaps, [from]: w }; // the user named the closest one
+      save();
+      render();
+      toast(`Got it: after ${L.fmtW(from)} kg comes ${L.fmtW(w)} kg`);
     },
     'custom-ex'(f, fd) {
       const name = fd.get('name').trim();
@@ -3369,6 +3528,14 @@
       save();
       openSheet(plansSheet(p));
       toast(`📋 Saved "${esc(name)}" (${plural(ex.length, 'exercise')})`);
+    },
+    'tut-cfg'(f, fd) {
+      const p = me();
+      const trim = (k) => Math.min(15, Math.max(0, Math.round(+fd.get(k)) || 0));
+      p.tut = { on: fd.get('on') === 'on', trimStart: trim('trimStart'), trimEnd: trim('trimEnd') };
+      save();
+      render();
+      toast(p.tut.on ? `⏱ Time under tension on (trims ${p.tut.trimStart} s + ${p.tut.trimEnd} s)` : 'Time under tension off');
     },
     'rest-cfg'(f, fd) {
       const p = me();

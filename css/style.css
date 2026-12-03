@@ -707,6 +707,8 @@ main > .chips.scroll { margin-left: -16px; margin-right: -16px; padding: 0 16px 
 
 .set-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
 .set-form .log-btn { grid-column: 1 / -1; min-height: 54px; font-size: 16px; }
+.set-form .tut-btn { grid-column: 1 / -1; min-height: 48px; font-variant-numeric: tabular-nums; }
+.set-form .tut-btn.running { background: var(--accent-soft); color: var(--accent); }
 /* Odd number of inputs (e.g. weight + distance + time): the last one takes the full row. */
 .set-form .field:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
 .ex-note { margin: -4px 0 10px; }
@@ -1043,6 +1045,10 @@ body.resting .live { bottom: calc(164px + env(safe-area-inset-bottom)); }
 .add-row .btn { min-height: 54px; }
 .plan-list li { gap: 8px; }
 .plan-save { margin: 12px 0 4px; }
+.db-ask { margin-top: 12px; }
+form.db-ask, .db-ask .row { align-items: flex-end; flex-wrap: nowrap; width: 100%; }
+div.db-ask { display: grid; gap: 8px; justify-items: start; }
+.db-ask label { display: grid; gap: 6px; }
 
 /* ---------- Body & charts ---------- */
 .body-form { margin-top: 14px; }
@@ -1086,3 +1092,7 @@ body.resting .live { bottom: calc(164px + env(safe-area-inset-bottom)); }
   .tabs button { font-size: 10.5px; }
   .tabs svg { width: 21px; height: 21px; }
 }
+
+/* Account: Continue with Google */
+.google-btn { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.or-line { margin: 12px 0 4px; text-align: center; }

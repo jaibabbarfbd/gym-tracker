@@ -257,15 +257,71 @@
   //   Lifts (double progression): +1 rep; once a set reaches the top of the rep range,
   //   add weight and drop back to the bottom.
   //   For time: same work about 2% faster (1–30 s). Holds: about 5% longer (at least 5 s).
-  function overloadTargets(last, cfg) {
+  //   `gym` (dumbbell exercises): { weights: known dumbbells sorted, gaps: { from: to } jumps the
+  //   user confirmed have nothing in between }. The step goes to the closest heavier dumbbell.
+  //   A jump bigger than `inc` gets the reps the same effort gives there (Epley), never above
+  //   repMin; if that's under repMin - 3, the set stays put and builds reps first (`build`).
+  //   `ask`: 'next' (nothing heavier known, w is a guess) or 'between' (big jump not confirmed).
+  //   Time under tension: a lift that stays at the same weight carries last time's `tut` to beat.
+  function overloadTargets(last, cfg, gym) {
     if (!last) return [];
     const fields = cfg.fields || 'wr';
     return last.sets.map((s) => {
-      if (fields === 't') return { t: s.t + Math.max(5, Math.round(s.t * 0.05)), up: false };
-      if (isForTime(fields)) return { ...s, t: Math.max(1, s.t - Math.min(30, Math.max(1, Math.round(s.t * 0.02)))), up: false };
-      if (s.w > 0 && cfg.inc > 0 && s.r >= cfg.repMax) return { w: round2(s.w + cfg.inc), r: cfg.repMin, up: true };
-      return { w: s.w, r: s.r + 1, up: false };
+      const t = setTarget(s, cfg, fields, gym);
+      if (fields === 'wr' && s.tut > 0 && t.w === s.w) t.tut = s.tut;
+      return t;
     });
+  }
+
+  function setTarget(s, cfg, fields, gym) {
+    if (fields === 't') return { t: s.t + Math.max(5, Math.round(s.t * 0.05)), up: false };
+    if (isForTime(fields)) return { ...s, t: Math.max(1, s.t - Math.min(30, Math.max(1, Math.round(s.t * 0.02)))), up: false };
+    if (s.w > 0 && cfg.inc > 0 && s.r >= cfg.repMax) {
+      const n = nextWeight(s.w, cfg.inc, gym);
+      const ask = n.ask ? { ask: n.ask } : {};
+      if (round2(n.w - s.w) <= cfg.inc) return { w: n.w, r: cfg.repMin, up: true, ...ask };
+      const floor = Math.max(1, cfg.repMin - 3);
+      const r = Math.min(cfg.repMin, repsFor(e1rm(s.w, s.r), n.w));
+      if (r >= floor) return { w: n.w, r, up: true, ...ask };
+      // Reps here whose estimated 1RM equals n.w × floor.
+      const buildTo = Math.ceil(30 * ((n.w * (1 + floor / 30)) / s.w - 1) - 1e-9);
+      return { w: s.w, r: s.r + 1, up: false, build: { w: n.w, r: floor, at: buildTo }, ...ask };
+    }
+    return { w: s.w, r: s.r + 1, up: false };
+  }
+
+  // Seconds under tension from a Start/Stop set timer: the setup at the start and the
+  // re-rack at the end are trimmed off. Whole seconds, never negative.
+  const tutSecs = (ms, trimStart = 3, trimEnd = 3) => Math.max(0, Math.round(ms / 1000 - trimStart - trimEnd));
+
+  // A set's time under tension against the target's. null when either has none.
+  function compareTut(set, target) {
+    if (!(set?.tut >= 0) || !(target?.tut > 0)) return null;
+    return set.tut > target.tut ? 'beat' : set.tut === target.tut ? 'hit' : 'miss';
+  }
+
+  // The weight to step up to from `w`: the closest heavier gym dumbbell when `gym` is given,
+  // otherwise w + inc. ask 'next': nothing heavier known, so w is a guess. ask 'between': the
+  // jump is bigger than inc and the user hasn't said there's nothing in between.
+  function nextWeight(w, inc, gym) {
+    if (!gym) return { w: round2(w + inc) };
+    const n = gym.weights.find((x) => x > w);
+    if (n == null) return { w: round2(w + inc), ask: 'next' };
+    if (round2(n - w) > inc && gym.gaps?.[w] !== n) return { w: n, ask: 'between' };
+    return { w: n };
+  }
+
+  // Epley reps at weight w for an estimated 1RM (rounded down, 0 if out of reach).
+  const repsFor = (orm, w) => Math.max(0, Math.floor(30 * (orm / w - 1) + 1e-9));
+
+  const isDumbbell = (ex) => !!ex && (/dumbbell|\bdb\b/i.test(ex.name || '') || /^db-|-db$/.test(ex.id || ''));
+
+  // Every dumbbell weight the gym is known to have: weights logged in any dumbbell exercise
+  // (isDb(exId) says which) plus the ones the user added. Sorted, no repeats.
+  function dumbbellWeights(workouts, isDb, extra = []) {
+    const set = new Set(extra.filter((w) => w > 0).map(round2));
+    for (const s of workouts) if (isDb(s.exId)) for (const x of s.sets) if (x.w > 0) set.add(round2(x.w));
+    return [...set].sort((a, b) => a - b);
   }
 
   // The day's standout set: fastest pace, longest hold, or highest estimated 1RM.
@@ -784,7 +840,7 @@
     ...DATA, DAY_TYPES,
     ymd, parseYmd, addDays, addMonths, daysBetween, hmToMin, atTime, fmtDate, relDay, fmtClock, fmt12, fmtW, fmtL, fmtDur, parseDur, round2,
     dayTotals, savedFoods, offFood, usdaFood, pieceInfo, barcodeValid, upcEtoA, gtin14, barcodeVariants,
-    exerciseCfg, isForTime, lastSession, overloadTargets, bestSet, bestTimed, repsAtWeight, e1rm, personalBests, compareSet,
+    exerciseCfg, isForTime, lastSession, overloadTargets, nextWeight, tutSecs, compareTut, isDumbbell, dumbbellWeights, bestSet, bestTimed, repsAtWeight, e1rm, personalBests, compareSet,
     parseHeartRate, stepsTotal, nativeReminders,
     waterReminder, suppSlots, findTaken, membershipStatus, buildICS,
     sha256Hex, makePassword, checkPassword,

@@ -1,4 +1,4 @@
-/* Email accounts and cloud backup with Firebase (Auth + Firestore). The SDK is loaded from Google's
+/* Email and Google accounts, and cloud backup with Firebase (Auth + Firestore). The SDK is loaded from Google's
    CDN only when someone uses an account, and only if js/firebase-config.js has the project settings.
    Data layout: users/{uid}/chunks/{name} = { json } (see GymLogic.splitChunks) and
    users/{uid}/sync/meta = { rev, hashes: { chunk name: hash }, at }. */
@@ -15,12 +15,19 @@
         import(`${CDN}/firebase-app.js`), import(`${CDN}/firebase-auth.js`), import(`${CDN}/firebase-firestore-lite.js`),
       ]);
       const app = initializeApp(config);
-      // Email sign-in only, without the popup/redirect helper, so it also works inside the Android app.
+      // No popup/redirect helper here, so email sign-in also works inside the Android app.
+      // Google sign-in passes the helper itself (see signInWithGoogle).
       const auth = A.initializeAuth(app, { persistence: [A.indexedDBLocalPersistence, A.browserLocalPersistence] });
       return { auth, db: F.getFirestore(app), A, F };
     })();
     loading.catch(() => { loading = null; }); // offline: try again next time
     return loading;
+  }
+
+  // Loads the SDK ahead of a Google sign-in tap: browsers only allow the popup straight after
+  // the tap, not after the SDK has downloaded.
+  function preload() {
+    if (configured) load().catch(() => {});
   }
 
   // The signed-in user on this device, once Firebase has checked (null if none).
@@ -40,6 +47,16 @@
   async function signIn(email, password) {
     const { auth, A } = await load();
     return (await A.signInWithEmailAndPassword(auth, email, password)).user;
+  }
+
+  // Google sign-in in a popup: it creates the account the first time. A popup, not a redirect,
+  // because redirects break when the site and the auth domain differ (GitHub Pages) in browsers
+  // that partition storage. Google refuses embedded web views, so the Android app can't use it.
+  async function signInWithGoogle() {
+    const { auth, A } = await load();
+    const provider = new A.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    return (await A.signInWithPopup(auth, provider, A.browserPopupRedirectResolver)).user;
   }
 
   async function signOut() {
@@ -83,11 +100,13 @@
     });
   }
 
-  // Deletes everything stored for the account, then the account. Asks for the password again first.
+  // Deletes everything stored for the account, then the account. Asks for the password again
+  // first, or for Google accounts (no password given) for Google sign-in again.
   async function deleteAccount(password) {
     const fb = await load();
     const user = fb.auth.currentUser;
-    await fb.A.reauthenticateWithCredential(user, fb.A.EmailAuthProvider.credential(user.email, password));
+    if (password) await fb.A.reauthenticateWithCredential(user, fb.A.EmailAuthProvider.credential(user.email, password));
+    else await fb.A.reauthenticateWithPopup(user, new fb.A.GoogleAuthProvider(), fb.A.browserPopupRedirectResolver);
     const meta = await getMeta(user.uid);
     const batch = fb.F.writeBatch(fb.db);
     for (const name of Object.keys(meta.hashes || {})) batch.delete(chunkRef(fb, user.uid, name));
@@ -99,7 +118,12 @@
   const MESSAGES = {
     'auth/invalid-email': 'That email address doesn\'t look right.',
     'auth/missing-email': 'Enter your email address.',
-    'auth/email-already-in-use': 'There\'s already an account with this email. Sign in instead.',
+    'auth/email-already-in-use': 'There\'s already an account with this email. Sign in instead, or use Continue with Google if you made it that way.',
+    'auth/account-exists-with-different-credential': 'This email already has an account. Sign in with your email and password.',
+    'auth/popup-blocked': 'The Google sign-in window was blocked. Allow pop-ups for this site and try again.',
+    'auth/operation-not-allowed': 'Google sign-in isn\'t switched on for this app yet.',
+    'auth/unauthorized-domain': 'Google sign-in isn\'t allowed on this web address yet.',
+    'auth/user-mismatch': 'That\'s a different Google account. Pick the one you signed in with.',
     'auth/weak-password': 'Use a password with at least 6 characters.',
     'auth/missing-password': 'Enter your password.',
     'auth/invalid-credential': 'Wrong email or password.',
@@ -112,11 +136,13 @@
     'permission-denied': 'Your account isn\'t allowed to save here. Sign out and back in.',
     'unavailable': 'No internet connection.',
   };
+  // The person closed the Google window themselves: nothing to report.
+  const cancelled = (e) => ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e?.code);
   function errorText(e) {
     if (MESSAGES[e?.code]) return MESSAGES[e.code];
     if (!navigator.onLine || /Failed to fetch|import|dynamically imported/i.test(e?.message || '')) return 'No internet connection.';
     return `Something went wrong${e?.code ? ` (${e.code})` : ''}. Try again.`;
   }
 
-  root.GymCloud = { configured, currentUser, signUp, signIn, signOut, resetPassword, getMeta, getChunks, commit, deleteAccount, errorText };
+  root.GymCloud = { configured, preload, currentUser, signUp, signIn, signInWithGoogle, signOut, resetPassword, getMeta, getChunks, commit, deleteAccount, errorText, cancelled };
 })(window);

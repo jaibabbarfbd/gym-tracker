@@ -1,6 +1,6 @@
 # Accounts & cloud backup (Firebase)
 
-Email accounts let people back up their logs and use them on several phones and on the website.
+Email and Google accounts let people back up their logs and use them on several phones and on the website.
 They stay switched off until `js/firebase-config.js` has your Firebase project's settings.
 The free Spark plan is enough to start (per day: 50,000 reads, 20,000 writes; 1 GB stored).
 
@@ -8,6 +8,7 @@ The free Spark plan is enough to start (per day: 50,000 reads, 20,000 writes; 1 
 
 1. Open https://console.firebase.google.com → **Create a project** (name it e.g. `gym-tracker`; Google Analytics can stay off).
 2. **Build → Authentication → Get started → Sign-in method → Email/Password → Enable → Save.**
+   Then **Add new provider → Google → Enable**, pick a support email → **Save**.
 3. **Build → Firestore Database → Create database** → location **asia-south1 (Mumbai)** → **Start in production mode**.
 4. **Firestore Database → Rules**: replace everything with the contents of [`firestore.rules`](firestore.rules) → **Publish**.
    This is what keeps each person's data private.
@@ -25,7 +26,7 @@ The free Spark plan is enough to start (per day: 50,000 reads, 20,000 writes; 1 
 6. **Authentication → Settings → Authorized domains → Add domain**: `jaibabbarfbd.github.io`.
 7. Commit and push. The website and the APK pick it up on their next build.
 
-Then **More → Account & backup** shows *Create account / Sign in*, and the first screen on a new phone
+Then **More → Account & backup** shows *Continue with Google* and *Create account / Sign in*, and the first screen on a new phone
 offers *I already have an account: sign in*.
 
 ## How it works
@@ -37,6 +38,9 @@ offers *I already have an account: sign in*.
 - Two phones editing at once is fine: records are merged by id (see `merge3` in `js/logic.js`),
   and uploads are revision-checked in a transaction, so a phone that is behind merges first.
 - The app lock password and notification bookkeeping stay on each phone.
+- Google sign-in uses a popup (redirects break on GitHub Pages in browsers that block third-party storage).
+  It's hidden inside the Android app: Google blocks its sign-in page in embedded web views, so the APK
+  would need a native sign-in plugin. Email sign-in works everywhere.
 - People can delete their account (and its backup) in the app, as Google Play requires.
 
 When you add paid plans later, move the project to the Blaze plan and set a budget alert.
