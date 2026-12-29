@@ -165,8 +165,12 @@
 
   const toFoods = (cats, group) => Object.entries(cats).flatMap(([cat, list]) => list.map(([name, serving, cal, protein]) => ({ name, serving, cal, protein, cat, group })));
   const FOOD_LIST = [...toFoods(L.FOODS, 'indian'), ...toFoods(L.PACKAGED, 'packaged')];
-  const FOOD_GROUPS = { indian: ['🍛 Indian', L.FOODS], packaged: ['🍫 Packaged', L.PACKAGED], mine: ['⭐ Mine', null] };
+  const IFCT_LIST = (window.GymIFCT || []).map(L.ifctFood).filter(Boolean);
+  const IFCT_CATS = Object.fromEntries([...new Set(IFCT_LIST.map((f) => f.groupName))].map((g) => [g, true]));
+  const FOOD_GROUPS = { indian: ['🍛 Indian', L.FOODS], packaged: ['🍫 Packaged', L.PACKAGED], ifct: ['🇮🇳 IFCT', IFCT_CATS], mine: ['⭐ Mine', null] };
   const foodName = (f) => (f.brand && !f.name.toLowerCase().includes(f.brand.toLowerCase()) ? `${f.brand} ${f.name}` : f.name);
+  const localHint = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 2).join(', ');
+  const IFCT_SEARCH_CAP = 20;
   // A supplement with calories / protein (whey, gainer) is logged to Diet when ticked off.
   const suppFood = (s) => s.cal != null && s.protein != null && (s.cal > 0 || s.protein > 0);
   const SUPP_LIST = Object.entries(L.SUPPLEMENTS).flatMap(([cat, list]) => list.map(([name, dose, times, note]) => ({ name, dose, times, note, cat })));
@@ -315,8 +319,8 @@
     const fee = p.membership.fee ? ` (${esc(p.membership.fee)})` : '';
     const msg =
       ms.state === 'expired' ? `Gym membership expired ${plural(-ms.daysLeft, 'day')} ago`
-      : ms.daysLeft === 0 ? 'Gym membership expires today'
-      : `Gym fees due in ${plural(ms.daysLeft, 'day')}`;
+        : ms.daysLeft === 0 ? 'Gym membership expires today'
+          : `Gym fees due in ${plural(ms.daysLeft, 'day')}`;
     return `<div class="banner ${ms.state === 'expired' ? 'danger' : 'warn'}"><span>💳 ${msg}${fee}</span>
       <button class="btn small" data-action="renew">Mark paid</button></div>`;
   }
@@ -485,8 +489,8 @@
     const pub = p.pub;
     const leadNote = !p.lead ? 'Friends who sync with you get the exercises you add.'
       : pub.sendError ? '⚠️ Couldn\'t share your latest changes (offline?). Retrying automatically.'
-      : pub.lastSent ? `Shared at ${L.fmtClock(pub.lastSent)}. Exercises you add are sent automatically.`
-      : 'Exercises you add are sent automatically.';
+        : pub.lastSent ? `Shared at ${L.fmtClock(pub.lastSent)}. Exercises you add are sent automatically.`
+          : 'Exercises you add are sent automatically.';
     return `<div class="sheet-head"><h2>Friends</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
       <div class="friend-hero"><span class="streak big ${mine.count ? 'on' : ''}">${streakText(mine.count)}</span>
         <p class="muted small">Your streak: a workout logged or a rest day marked, every day.</p></div>
@@ -503,17 +507,17 @@
       <label class="switch lead-switch"><input type="checkbox" data-pref="lead" ${p.lead ? 'checked' : ''}><span><b>👑 I lead workouts</b><span class="muted small block">${leadNote}</span></span></label>
 
       ${p.friends.length ? `<ul class="list friend-manage">${p.friends.map((f) => {
-        const n = L.streakNow(f.status, today());
-        const syncing = f.code === p.follow;
-        const canSync = f.status?.lead;
-        return `<li>
+      const n = L.streakNow(f.status, today());
+      const syncing = f.code === p.follow;
+      const canSync = f.status?.lead;
+      return `<li>
           <span class="avatar friend">${esc(initial(f.name))}</span>
           <div class="grow"><b>${esc(f.name)}</b><div class="muted small">${streakText(n)}${f.status?.lead ? ' · 👑 leads' : ''}</div></div>
           ${syncing ? `<button class="btn small on" data-action="friend-unfollow">✓ Syncing</button>`
-            : `<button class="btn small" data-action="friend-follow" data-code="${f.code}" ${canSync ? '' : 'disabled'} title="${canSync ? '' : 'They need to turn on “I lead workouts”'}">⟳ Sync workout</button>`}
+          : `<button class="btn small" data-action="friend-follow" data-code="${f.code}" ${canSync ? '' : 'disabled'} title="${canSync ? '' : 'They need to turn on “I lead workouts”'}">⟳ Sync workout</button>`}
           <button class="icon-btn small" data-action="friend-remove" data-code="${f.code}" aria-label="Remove ${esc(f.name)}">✕</button>
         </li>`;
-      }).join('')}</ul>` : '<p class="muted small">Share your code with a friend, and add theirs. Each of you sees the other\'s streak.</p>'}
+    }).join('')}</ul>` : '<p class="muted small">Share your code with a friend, and add theirs. Each of you sees the other\'s streak.</p>'}
       ${p.friends.some((f) => !f.status?.lead) ? '<p class="muted small">"Sync workout" works once that friend turns on 👑 I lead workouts.</p>' : ''}
       <p class="muted small">Only your name, streak and (when leading) the day's exercise list are shared. Nothing else leaves your phone.</p>`;
   }
@@ -537,7 +541,7 @@
       const names = w.ex.map((x) => x.name || exById(p, x.id).name);
       const what = w.type === 'rest' ? 'Rest day'
         : names.length ? `${esc(names.slice(0, 3).join(', '))}${names.length > 3 ? ` +${names.length - 3}` : ''}`
-        : `${meta ? meta.short : 'Workout'}, no exercises yet`;
+          : `${meta ? meta.short : 'Workout'}, no exercises yet`;
       status = `${day}: ${meta ? meta.icon + ' ' : ''}${what} · ${fresh ? '<b class="accent-text">new</b>' : '✓ up to date'}`;
     }
     return `<section class="card sync-card" id="follow-card">
@@ -681,8 +685,8 @@
     const m = p.membership;
     const memberBadge =
       ms.state === 'expired' ? `Expired ${plural(-ms.daysLeft, 'day')} ago`
-      : ms.daysLeft === 0 ? 'Expires today'
-      : `${plural(ms.daysLeft, 'day')} left`;
+        : ms.daysLeft === 0 ? 'Expires today'
+          : `${plural(ms.daysLeft, 'day')} left`;
 
     return `${updateBanner()}${installBanner()}${notifBanner()}${membershipBanner(p, ms)}
       <h1 class="page-title">${greeting()}, ${esc(p.name)}<span class="muted small">${L.fmtDate(t)}</span></h1>
@@ -713,8 +717,8 @@
       <section class="card">
         <div class="card-head"><h2>Gym membership</h2>${ms.state === 'none' ? '' : `<span class="pill ${ms.state}">${memberBadge}</span>`}</div>
         ${ms.state === 'none'
-          ? `<p class="muted">Add your fee expiry date and you'll see a warning here before it runs out.</p><button class="btn block" data-action="tab" data-tab="more" data-open="gym">Set expiry date</button>`
-          : `<p class="muted">Paid until ${L.fmtDate(m.end)}${m.fee ? ` · fee ${esc(m.fee)}` : ''}</p>`}
+        ? `<p class="muted">Add your fee expiry date and you'll see a warning here before it runs out.</p><button class="btn block" data-action="tab" data-tab="more" data-open="gym">Set expiry date</button>`
+        : `<p class="muted">Paid until ${L.fmtDate(m.end)}${m.fee ? ` · fee ${esc(m.fee)}` : ''}</p>`}
       </section>`;
   }
 
@@ -1333,32 +1337,32 @@
     const syncNote = !db.cloud?.uid || !GymCloud.configured
       ? 'Saved on this phone. Sign in under <b>More → Account & backup</b> to sync photos to the cloud.'
       : ui.photoSyncStatus === 'syncing' ? '☁️ Syncing photos…'
-      : ui.photoSyncStatus === 'error' ? `<span class="warn-text">⚠️ ${esc(ui.photoSyncError)}</span> Photos are still saved safely on this phone.`
-      : unsynced ? `☁️ ${plural(unsynced, 'photo')} waiting to upload.`
-      : (p.photos || []).length ? '☁️ All photos synced to your account.' : '';
+        : ui.photoSyncStatus === 'error' ? `<span class="warn-text">⚠️ ${esc(ui.photoSyncError)}</span> Photos are still saved safely on this phone.`
+          : unsynced ? `☁️ ${plural(unsynced, 'photo')} waiting to upload.`
+            : (p.photos || []).length ? '☁️ All photos synced to your account.' : '';
 
     const gallery = dates.length
       ? `<section class="card">
           <h2>History</h2>
           ${dates.map((d) => {
-            const slots = L.photosOnDate(p.photos, d);
-            const w = weightOnDate(p, d);
-            return `<div class="photo-day">
+        const slots = L.photosOnDate(p.photos, d);
+        const w = weightOnDate(p, d);
+        return `<div class="photo-day">
               <div class="photo-day-head"><b>${L.fmtDate(d)}</b><span class="muted small">${w || L.relDay(d, t)}</span></div>
               <div class="photo-day-grid">${GymPhotos.ANGLES.map((a) => {
-                const ph = slots[a.id];
-                if (!ph) {
-                  return d === t
-                    ? `<button class="photo-thumb empty" data-action="photo-open-cam" data-angle="${a.id}" data-guided="0"><span>+</span><small>${a.short}</small></button>`
-                    : `<div class="photo-thumb missing"><small>${a.short}</small></div>`;
-                }
-                return `<button class="photo-thumb" data-action="photo-view" data-id="${esc(ph.id)}">
+          const ph = slots[a.id];
+          if (!ph) {
+            return d === t
+              ? `<button class="photo-thumb empty" data-action="photo-open-cam" data-angle="${a.id}" data-guided="0"><span>+</span><small>${a.short}</small></button>`
+              : `<div class="photo-thumb missing"><small>${a.short}</small></div>`;
+          }
+          return `<button class="photo-thumb" data-action="photo-view" data-id="${esc(ph.id)}">
                   ${photoImgHtml(p, ph)}<div class="photo-ph" data-photo-ph="${esc(ph.path)}">…</div>
                   <span class="photo-thumb-lbl">${a.short}${ph.synced ? '' : ' •'}</span>
                 </button>`;
-              }).join('')}</div>
+        }).join('')}</div>
             </div>`;
-          }).join('')}
+      }).join('')}
         </section>`
       : '';
 
@@ -1370,15 +1374,15 @@
       <section class="card">
         <div class="card-head"><h2>Today's check-in</h2><span class="muted small">${L.fmtDate(t)}</span></div>
         <div class="photo-angle-list">${GymPhotos.ANGLES.map((a) => {
-          const ok = !!day[a.id];
-          return `<div class="photo-angle-row">
+      const ok = !!day[a.id];
+      return `<div class="photo-angle-row">
             <div class="grow">
               <b>${ok ? '✓ ' : ''}${a.label}</b>
               <p class="muted small">${a.tip}</p>
             </div>
             <button class="btn small ${ok ? '' : 'primary'}" data-action="photo-open-cam" data-angle="${a.id}" data-guided="0">${ok ? 'Retake' : 'Take'}</button>
           </div>`;
-        }).join('')}</div>
+    }).join('')}</div>
         <button class="btn primary block" data-action="photo-open-cam" data-guided="1">📷 Start guided session (Front → Side → Back)</button>
         ${syncNote ? `<p class="muted small photo-sync-note">${syncNote}${db.cloud?.uid && GymCloud.configured && ui.photoSyncStatus !== 'syncing' ? ' <button class="link small" data-action="photo-sync">Sync now</button>' : ''}</p>` : ''}
       </section>
@@ -1405,10 +1409,10 @@
     const grid = `<div class="table-wrap"><table class="grid-table">
       <thead><tr><th></th>${days.map((d) => `<th>${L.fmtDate(d).slice(0, 3)}<br><span class="muted">${L.parseYmd(d).getDate()}</span></th>`).join('')}</tr></thead>
       <tbody>${slots.map(({ supp, slot }) => `<tr><th>${esc(supp.name)}${slot ? `<div class="muted small">${L.fmt12(slot)}</div>` : ''}</th>${days.map((d) => {
-        if (d < (supp.created || '')) return '<td class="na">–</td>';
-        if (L.findTaken(p.suppLog, supp.id, slot, d)) return '<td class="yes">✓</td>';
-        return `<td class="no">${d === t ? '' : '✕'}</td>`;
-      }).join('')}</tr>`).join('')}</tbody>
+      if (d < (supp.created || '')) return '<td class="na">–</td>';
+      if (L.findTaken(p.suppLog, supp.id, slot, d)) return '<td class="yes">✓</td>';
+      return `<td class="no">${d === t ? '' : '✕'}</td>`;
+    }).join('')}</tr>`).join('')}</tbody>
     </table></div>`;
 
     return `<h1 class="page-title">Supplements</h1>
@@ -1489,11 +1493,11 @@
       ${accountCard()}
 
       ${setGroup('You', [
-        setRow('goals', '🎯', 'Profile & daily goals', `${p.goalPlan ? `${GOAL_ING[p.goalPlan.goal]} · ` : `${esc(p.name)} · `}${g.cal} kcal · ${g.protein} g protein`, `
+      setRow('goals', '🎯', 'Profile & daily goals', `${p.goalPlan ? `${GOAL_ING[p.goalPlan.goal]} · ` : `${esc(p.name)} · `}${g.cal} kcal · ${g.protein} g protein`, `
         <div class="row goal-summary">
           <span class="grow">${p.goalPlan
-            ? `${GOALS[p.goalPlan.goal][0]} <b>${GOAL_ING[p.goalPlan.goal]}</b>${p.goalPlan.target ? ` · target ${L.fmtW(p.goalPlan.target)} kg` : ''}`
-            : '<span class="muted">No goal set yet</span>'}</span>
+          ? `${GOALS[p.goalPlan.goal][0]} <b>${GOAL_ING[p.goalPlan.goal]}</b>${p.goalPlan.target ? ` · target ${L.fmtW(p.goalPlan.target)} kg` : ''}`
+          : '<span class="muted">No goal set yet</span>'}</span>
           <button type="button" class="btn small" data-action="goal-redo">${p.goalPlan ? 'Redo goal questions' : 'Set my goal'}</button>
         </div>
         <form data-form="goals" class="stack">
@@ -1511,10 +1515,10 @@
         </form>
         <p class="muted small">Rule of thumb for lifters: 1.6–2.2 g protein per kg of bodyweight.</p>
 `),
-      ])}
+    ])}
 
       ${setGroup('Training', [
-        setRow('rest', '⏱', 'Rest timer', p.restTimer.on ? `On · ${L.fmtDur(p.restTimer.secs)} after each set` : 'Off', `
+      setRow('rest', '⏱', 'Rest timer', p.restTimer.on ? `On · ${L.fmtDur(p.restTimer.secs)} after each set` : 'Off', `
         <form data-form="rest-cfg" class="stack">
           <label class="switch"><input type="checkbox" name="on" ${p.restTimer.on ? 'checked' : ''}><span>Start a rest timer after each set</span></label>
           ${stepper('rest-secs', 'secs', 'Rest (seconds)', p.restTimer.secs, 15, 'inputmode="numeric" step="1" min="15" max="900" required')}
@@ -1522,7 +1526,7 @@
         </form>
         <p class="muted small">Common rests: 60–90 s for isolation work, 2–3 min for heavy compound lifts.</p>
 `),
-        setRow('tut', '⏳', 'Time under tension', p.tut.on ? `On · trims ${p.tut.trimStart} s + ${p.tut.trimEnd} s` : 'Off', `
+      setRow('tut', '⏳', 'Time under tension', p.tut.on ? `On · trims ${p.tut.trimStart} s + ${p.tut.trimEnd} s` : 'Off', `
         <form data-form="tut-cfg" class="stack">
           <label class="switch"><input type="checkbox" name="on" ${p.tut.on ? 'checked' : ''}><span>Time each set with a Start set button</span></label>
           <div class="grid2">
@@ -1533,14 +1537,14 @@
         </form>
         <p class="muted small">Tap Start set, lift, tap Stop. The trims take off getting into position and re-racking, so only the working time counts. Each set then gets a time to beat next session.</p>
 `),
-        setRow('friends', '👥', 'Friends & workout sync', p.friends.length ? `${plural(p.friends.length, 'friend')}${streak ? ` · ${streakText(streak)}` : ''}` : 'See each other\'s streaks', `
+      setRow('friends', '👥', 'Friends & workout sync', p.friends.length ? `${plural(p.friends.length, 'friend')}${streak ? ` · ${streakText(streak)}` : ''}` : 'See each other\'s streaks', `
         <p class="muted small">${p.friends.length ? `${plural(p.friends.length, 'friend')}${p.lead ? ' · 👑 you lead workouts' : ''}${followed(p) ? ` · syncing ${esc(followed(p).name)}'s workout` : ''}` : 'Add friends to see each other\'s streaks and sync workouts.'}</p>
         <button class="btn primary block" data-action="open-friends">Friends & workout sync</button>
 `),
-      ])}
+    ])}
 
       ${setGroup('Gym', [
-        setRow('gym', '🏋️', 'Gym membership', msText, `
+      setRow('gym', '🏋️', 'Gym membership', msText, `
         <p class="${ms.state === 'ok' || ms.state === 'none' ? 'muted' : 'warn-text'}">${msText}</p>
         <form data-form="membership" class="stack">
           <div class="grid2">
@@ -1556,14 +1560,14 @@
         ${m.end ? `<button class="btn block" data-action="renew">Mark fees paid (+${plural(m.months, 'month')})</button>` : ''}
         ${m.payments.length ? `<div class="sub muted small">Payments</div><ul class="list compact">${m.payments.slice(0, 6).map((x) => `<li><span class="grow">${L.fmtDate(x.date)}</span><span class="muted small">${x.amount ? esc(x.amount) + ' · ' : ''}until ${L.fmtDate(x.until)}</span></li>`).join('')}</ul>` : ''}
 `),
-      ])}
+    ])}
 
       ${setGroup('App', [
-        setRow('theme', '🌗', 'Theme', themeName, `
+      setRow('theme', '🌗', 'Theme', themeName, `
         <div class="seg" role="group" aria-label="Theme">${[['dark', '🌙 Dark'], ['light', '☀️ Light'], ['system', '📱 Phone']].map(([t, label]) => `<button class="seg-btn ${t === theme ? 'active' : ''}" data-action="theme" data-t="${t}" aria-pressed="${t === theme}">${label}</button>`).join('')}</div>
         <p class="muted small">${theme === 'system' ? 'Follows your phone\'s light / dark setting.' : 'Phone = follow your phone\'s light / dark setting.'}</p>
 `),
-        setRow('lock', '🔒', 'App lock', p.pass ? 'On' : 'Off', `
+      setRow('lock', '🔒', 'App lock', p.pass ? 'On' : 'Off', `
         <p class="muted small">${p.pass
           ? '🔒 The app asks for your password when it opens, or after 15 minutes in the background.'
           : 'Optional: set a password so nobody else using your phone can open your data.'}</p>
@@ -1577,8 +1581,8 @@
         </form>
         ${p.pass ? '<p class="muted small">To remove the password, enter the current one and leave the new fields empty.</p>' : '<p class="muted small">At least 4 characters. It can\'t be recovered if forgotten.</p>'}
 `),
-        setRow('watch', '⌚', 'Watch & heart rate', { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', lost: 'Connection lost' }[hrm.status] || '', watchSection()),
-        REMINDERS ? setRow('reminders', '🔔', 'Reminders', r.on ? `Water every ${r.every} min` : 'Water reminders off', `
+      setRow('watch', '⌚', 'Watch & heart rate', { off: 'Not connected', connecting: 'Connecting…', on: 'Connected', lost: 'Connection lost' }[hrm.status] || '', watchSection()),
+      REMINDERS ? setRow('reminders', '🔔', 'Reminders', r.on ? `Water every ${r.every} min` : 'Water reminders off', `
         ${notifSection()}
         ${GymNative.isIos ? `<div class="sub-card">
           <h3>📱 iPhone Tips</h3>
@@ -1604,10 +1608,10 @@
           <button class="btn primary block" data-action="ics">📲 Sync Alarms to Phone Calendar</button>
         </div>
 `) : '',
-      ])}
+    ])}
 
       ${setGroup('Data', [
-        setRow('data', '💾', 'Backup & restore', db.cloud?.uid ? 'Backed up to your account' : 'Export or restore a file', `
+      setRow('data', '💾', 'Backup & restore', db.cloud?.uid ? 'Backed up to your account' : 'Export or restore a file', `
         <p class="muted small">${db.cloud?.uid
           ? 'Your logs are backed up to your account automatically. You can also keep a file copy.'
           : 'Your data lives on this phone only. Sign in at the top to back it up, or export a file now and then.'} Restoring a file on a new phone also keeps your friend code, so friends stay connected.</p>
@@ -1621,7 +1625,7 @@
             <button class="btn small" data-action="remove-other" data-id="${x.id}">Remove</button></li>`).join('')}</ul>` : ''}
         <button class="link small danger" data-action="del-profile">Erase all my data</button>
 `),
-      ])}`;
+    ])}`;
   }
 
   // Settings: titled groups of rows; tapping a row opens it (one at a time, ui.setOpen).
@@ -1759,15 +1763,42 @@
     // Countable foods show calories per piece ("54 kcal / biscuit"); the rest per serving.
     const pc = !missing && L.pieceInfo(f.serving);
     const each = pc && pc.count > 1;
+    const hint = src === 'ifct' && f.local ? ` · ${localHint(f.local)}` : '';
     return `<li><button class="pick" data-action="food-pick" data-src="${src}" data-i="${i}">
-        <span>${esc(foodName(f))}<span class="muted small block">${each ? `1 ${esc(pc.one)}${pc.size ? ` (${pc.size} ${pc.unit})` : ''}` : esc(f.serving)}</span></span>
+        <span>${esc(foodName(f))}<span class="muted small block">${each ? `1 ${esc(pc.one)}${pc.size ? ` (${pc.size} ${pc.unit})` : ''}` : esc(f.serving + hint)}</span></span>
         <span class="muted small nowrap">${missing ? 'Add from label' : each ? `${Math.round(f.cal / pc.count)} kcal · ${L.round2(f.protein / pc.count)} g` : `${f.cal} kcal · ${f.protein} g`}</span>
       </button></li>`;
   }
 
-  // Search covers My products and the whole built-in list; with no search, the chosen group and category.
+  // Matches IFCT 2017 rows across English name, Hindi/regional names and food group, best hits first.
+  function matchIfct(words) {
+    const first = words[0];
+    const hits = [];
+    for (let i = 0; i < IFCT_LIST.length; i++) {
+      const f = IFCT_LIST[i];
+      const hay = `${f.name} ${f.local} ${f.groupName}`.toLowerCase();
+      if (!words.every((w) => hay.includes(w))) continue;
+      const nm = f.name.toLowerCase();
+      const loc = f.local.toLowerCase();
+      const rank = nm.startsWith(first) ? 0 : loc.startsWith(first) ? 1 : nm.includes(first) ? 2 : 3;
+      hits.push({ f, i, rank });
+    }
+    hits.sort((a, b) => a.rank - b.rank || a.f.name.localeCompare(b.f.name));
+    return hits;
+  }
+
+  // Search covers My products, the built-in list and IFCT 2017; with no search, the chosen group and category.
   function foodListHtml(q) {
     const words = (q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length && ui.foodGroup === 'ifct') {
+      const rows = IFCT_LIST.map((f, i) => ({ f, i })).filter(({ f }) => ui.foodCat === 'All' || f.groupName === ui.foodCat);
+      let lastCat = null;
+      return rows.map(({ f, i }) => {
+        const head = ui.foodCat === 'All' && f.groupName !== lastCat ? `<li class="pick-head">${esc(f.groupName)}</li>` : '';
+        lastCat = f.groupName;
+        return head + foodRow(f, 'ifct', i);
+      }).join('') || '<li class="muted pad">Nothing in this category.</li>';
+    }
     const all = [...me().products.map((f, i) => ({ f: { ...f, cat: 'My products' }, src: 'mine', i })), ...FOOD_LIST.map((f, i) => ({ f, src: 'list', i }))];
     const list = words.length
       ? all.filter(({ f }) => words.every((w) => `${foodName(f)} ${f.cat}`.toLowerCase().includes(w)))
@@ -1779,11 +1810,18 @@
       lastCat = f.cat;
       return head + foodRow(f, src, i);
     }).join('');
-    if (!list.length) {
-      html = words.length ? '<li class="muted pad">Not in the app\'s list.</li>'
-        : '<li class="muted pad">Products you add or scan are saved here, ready for next time.</li>';
+    if (!words.length) {
+      return html || '<li class="muted pad">Products you add or scan are saved here, ready for next time.</li>';
     }
-    return words.length ? html + webResultsHtml(q.trim()) : html;
+    const ifct = matchIfct(words);
+    const ifctHtml = ifct.length
+      ? `<li class="pick-head">IFCT 2017 · Indian foods (per 100 g${ifct.length > IFCT_SEARCH_CAP ? `, top ${IFCT_SEARCH_CAP} of ${ifct.length}` : ''})</li>`
+        + ifct.slice(0, IFCT_SEARCH_CAP).map(({ f, i }) => foodRow(f, 'ifct', i)).join('')
+      : '';
+    if (!list.length && !ifct.length) {
+      html = '<li class="muted pad">Not in the app\'s list.</li>';
+    }
+    return html + ifctHtml + webResultsHtml(q.trim());
   }
 
   function webResultsHtml(q) {
@@ -1829,6 +1867,7 @@
             <p class="muted small">Pack serving: ${esc(f.serving)} = ${f.cal} kcal</p>`
           : `<p class="muted">1 serving = ${esc(f.serving)} · ${f.cal} kcal · ${f.protein} g protein</p>`}
         ${f.src === 'web' ? `<p class="muted small">From ${esc(f.source || 'Open Food Facts')}. It's saved to ⭐ Mine when you add it.</p>` : ''}
+        ${f.src === 'ifct' ? `<p class="muted small">Official ICMR-NIN IFCT 2017 (${esc(f.groupName)})${f.local ? ` · Also known as: ${esc(localHint(f.local))}` : ''}.</p>` : ''}
         ${pc && pc.count > 1 ? `<div class="seg" role="group" aria-label="Count by">${[['piece', capFirst(pc.many)], ['serving', 'Servings']].map(([u, label]) => `<button class="seg-btn ${u === ui.foodUnit ? 'active' : ''}" data-action="food-unit" data-u="${u}" aria-pressed="${u === ui.foodUnit}">${esc(label)}</button>`).join('')}</div>` : ''}
         <div class="field">
           <span class="field-label">How many ${esc(units)}</span>
@@ -1872,15 +1911,15 @@
     const cats = FOOD_GROUPS[ui.foodGroup][1];
     return `<div class="sheet-head"><h2>Foods & brands</h2>${close}</div>
       ${ui.foodNote ? `<p class="lead-note">${ui.foodNote}</p>` : ''}
-      <input class="search" type="search" id="food-search" value="${esc(ui.foodQuery)}" placeholder="Search ${FOOD_LIST.length} foods: roti, Dairy Milk, whey…" autocomplete="off" enterkeyhint="search">
+      <input class="search" type="search" id="food-search" value="${esc(ui.foodQuery)}" placeholder="Search ${FOOD_LIST.length + IFCT_LIST.length} foods: roti, palak, Dairy Milk…" autocomplete="off" enterkeyhint="search">
       <div class="row food-tools">
         <button class="btn small grow" data-action="food-scan">📷 Scan barcode</button>
         <button class="btn small grow" data-action="product-new">＋ Add a product</button>
       </div>
-      <div class="seg" role="group" aria-label="Food list">${Object.entries(FOOD_GROUPS).map(([g, [label]]) => `<button class="seg-btn ${g === ui.foodGroup ? 'active' : ''}" data-action="food-group" data-g="${g}" aria-pressed="${g === ui.foodGroup}">${label}</button>`).join('')}</div>
+      <div class="seg food-tabs" role="group" aria-label="Food list">${Object.entries(FOOD_GROUPS).map(([g, [label]]) => `<button class="seg-btn ${g === ui.foodGroup ? 'active' : ''}" data-action="food-group" data-g="${g}" aria-pressed="${g === ui.foodGroup}">${label}</button>`).join('')}</div>
       ${cats ? `<div class="chips scroll" id="food-cats">${['All', ...Object.keys(cats)].map((c) => `<button class="chip ${c === ui.foodCat ? 'active' : ''}" data-action="food-cat" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
       <ul class="pick-list" id="food-list">${foodListHtml(ui.foodQuery)}</ul>
-      <p class="muted small">Typical values: home-style for Indian food, label values for packaged food. Recipes change, so check your pack, or scan it for the exact label.</p>`;
+      <p class="muted small">Includes offline Indian foods (IFCT 2017, ICMR-NIN) plus online USDA & Open Food Facts search. Check your pack for exact label values.</p>`;
   }
 
   // ---------- Online foods (Open Food Facts, then USDA FoodData Central) ----------
@@ -2312,7 +2351,7 @@
     } else if (!want && wakeLock && wakeLock !== 'pending') {
       const lock = wakeLock;
       wakeLock = null;
-      lock.release().catch(() => {});
+      lock.release().catch(() => { });
     }
   }
 
@@ -2558,7 +2597,7 @@
     const r = db.restRun;
     if (GymNative.isNative) {
       if (ui.nativeNotif !== 'granted') return;
-      GymNative.notifyAt(900001, 'Rest over 💪', 'Time for your next set.', r ? new Date(r.end) : null).catch(() => {});
+      GymNative.notifyAt(900001, 'Rest over 💪', 'Time for your next set.', r ? new Date(r.end) : null).catch(() => { });
       return;
     }
     // Web / PWA: if Notification Triggers API is supported in Chromium, schedule exact alarm
@@ -2572,11 +2611,11 @@
             badge: 'icons/icon-192.png',
             vibrate: [200, 100, 200],
             showTrigger: new TimestampTrigger(r.end),
-          }).catch(() => {});
+          }).catch(() => { });
         } else {
-          reg.getNotifications({ tag: 'rest-timer' }).then((list) => list.forEach((n) => n.close())).catch(() => {});
+          reg.getNotifications({ tag: 'rest-timer' }).then((list) => list.forEach((n) => n.close())).catch(() => { });
         }
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
 
@@ -3006,7 +3045,7 @@
     if (old && old.path && old.path !== path) {
       GymPhotos.delLocal(p.id, old.path);
       if (old.synced && db.cloud?.uid && GymCloud.configured) {
-        GymCloud.deletePhoto(db.cloud.uid, old.path).catch(() => {});
+        GymCloud.deletePhoto(db.cloud.uid, old.path).catch(() => { });
       }
     }
 
@@ -3063,7 +3102,7 @@
     p.photos = p.photos.filter((x) => x.id !== id);
     await GymPhotos.delLocal(p.id, ph.path);
     if (ph.synced && db.cloud?.uid && GymCloud.configured) {
-      GymCloud.deletePhoto(db.cloud.uid, ph.path).catch(() => {});
+      GymCloud.deletePhoto(db.cloud.uid, ph.path).catch(() => { });
     }
     save();
     closeSheet();
@@ -3207,7 +3246,7 @@
     toast(`<b>${esc(title)}</b><br>${esc(body)}`, 6000);
     if (notifState() !== 'granted') return;
     if (GymNative.isNative) {
-      GymNative.notifyAt(900100, title, body, new Date(Date.now() + 1000)).catch(() => {});
+      GymNative.notifyAt(900100, title, body, new Date(Date.now() + 1000)).catch(() => { });
       return;
     }
     const opts = { body, tag, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', vibrate: [120, 60, 120] };
@@ -3288,7 +3327,7 @@
             icon: 'icons/icon-192.png',
             badge: 'icons/icon-192.png',
             showTrigger: new TimestampTrigger(water.next),
-          }).catch(() => {});
+          }).catch(() => { });
         }
 
         // Upcoming supplement triggers
@@ -3302,7 +3341,7 @@
               icon: 'icons/icon-192.png',
               badge: 'icons/icon-192.png',
               showTrigger: new TimestampTrigger(target),
-            }).catch(() => {});
+            }).catch(() => { });
           }
         }
       } catch (_) { /* TimestampTrigger unsupported or disabled */ }
@@ -3354,8 +3393,8 @@
         const fee = p.membership.fee ? ` Fee: ${p.membership.fee}.` : '';
         const msg =
           ms.state === 'expired' ? `Membership expired ${plural(-ms.daysLeft, 'day')} ago.`
-          : ms.daysLeft === 0 ? 'Membership expires today.'
-          : `Membership ends in ${plural(ms.daysLeft, 'day')} (${L.fmtDate(p.membership.end)}).`;
+            : ms.daysLeft === 0 ? 'Membership expires today.'
+              : `Membership ends in ${plural(ms.daysLeft, 'day')} (${L.fmtDate(p.membership.end)}).`;
         notify(`Gym fees due 💳`, msg + fee, `fee-${p.id}`);
       }
     }
@@ -3703,7 +3742,7 @@
     'food-pick'(el) {
       const src = el.dataset.src;
       const i = +el.dataset.i;
-      const f = src === 'mine' ? me().products[i] : src === 'web' ? webList()[i] : FOOD_LIST[i];
+      const f = src === 'mine' ? me().products[i] : src === 'web' ? webList()[i] : src === 'ifct' ? IFCT_LIST[i] : FOOD_LIST[i];
       if (f.cal == null || f.protein == null) return editProduct({ ...f }, 'Open Food Facts doesn\'t have its calories or protein. Copy them from the label once and it\'s saved for next time.');
       showFood({ ...f, src });
     },
@@ -3807,8 +3846,8 @@
         <p>This permanently deletes your account <b>${esc(db.cloud.email)}</b> and everything backed up in it. The logs on this phone are kept.</p>
         <form data-form="cloud-delete" class="stack">
           ${db.cloud.via === 'google'
-            ? '<p class="muted small">Google will ask you to confirm it\'s you.</p>'
-            : '<label>Your password<input name="pw" type="password" autocomplete="current-password" required></label>'}
+          ? '<p class="muted small">Google will ask you to confirm it\'s you.</p>'
+          : '<label>Your password<input name="pw" type="password" autocomplete="current-password" required></label>'}
           <button class="btn danger block">Delete my account</button>
         </form>`);
     },
@@ -3981,7 +4020,7 @@
       const link = location.protocol === 'https:' ? `\n${location.origin}${location.pathname}` : '';
       const text = `Add me on Gym Tracker to see each other's streaks: open the app → Friends → enter my code ${friendCode}${link}`;
       if (GymNative.isNative) {
-        GymNative.shareText(text).catch(() => {});
+        GymNative.shareText(text).catch(() => { });
       } else if (navigator.share) {
         try { await navigator.share({ text }); } catch (e) { /* share sheet closed */ }
       } else {
@@ -4557,7 +4596,7 @@
   }, 30000);
   // The app ships its files inside the APK, so only the website needs the offline cache.
   if (!GymNative.isNative && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js').catch(() => { });
     // A new version's service worker took over: load it now if you're not in the middle of
     // something, otherwise show the Refresh banner. (Skipped on first install: nothing to replace.)
     let hadWorker = !!navigator.serviceWorker.controller;
@@ -4572,7 +4611,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.hidden || Date.now() - lastCheck < 60000) return;
       lastCheck = Date.now();
-      navigator.serviceWorker.getRegistration().then((reg) => reg?.update()).catch(() => {});
+      navigator.serviceWorker.getRegistration().then((reg) => reg?.update()).catch(() => { });
       checkForUpdate();
     });
   }

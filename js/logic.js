@@ -188,6 +188,25 @@
     };
   }
 
+  // An official ICMR-NIN IFCT 2017 row ([name, group, kcalPer100g, proteinPer100g, regionalNames]).
+  function ifctFood(row) {
+    if (!Array.isArray(row) || row.length < 4) return null;
+    const [name, group, cal, protein, local] = row;
+    const clean = String(name || '').trim();
+    const kcal = +cal;
+    const prot = +protein;
+    if (!clean || !isFinite(kcal) || kcal < 0 || !isFinite(prot) || prot < 0) return null;
+    return {
+      name: clean,
+      groupName: String(group || '').trim(),
+      local: String(local || '').trim(),
+      serving: '100 g',
+      cal: Math.round(kcal),
+      protein: round2(prot),
+      source: 'IFCT 2017',
+    };
+  }
+
   // ---------- Barcodes (EAN-8, EAN-13, UPC-A, UPC-E, GTIN-14) ----------
   // The GS1 check digit for the digits before it.
   function gtinCheck(body) {
@@ -962,7 +981,7 @@
   const api = {
     ...DATA, DAY_TYPES,
     ymd, parseYmd, addDays, addMonths, daysBetween, hmToMin, atTime, fmtDate, relDay, fmtClock, fmt12, fmtW, fmtL, fmtDur, parseDur, round2,
-    dayTotals, savedFoods, offFood, usdaFood, pieceInfo, barcodeValid, upcEtoA, gtin14, barcodeVariants,
+    dayTotals, savedFoods, offFood, usdaFood, ifctFood, pieceInfo, barcodeValid, upcEtoA, gtin14, barcodeVariants,
     exerciseCfg, isForTime, lastSession, overloadTargets, nextWeight, tutSecs, compareTut, isDumbbell, dumbbellWeights, bestSet, bestTimed, repsAtWeight, e1rm, personalBests, compareSet,
     parseHeartRate, stepsTotal, nativeReminders,
     waterReminder, suppSlots, findTaken, membershipStatus, buildICS,

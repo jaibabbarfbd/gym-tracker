@@ -1127,9 +1127,9 @@ div.db-ask { display: grid; gap: 8px; justify-items: start; }
 .tiles-4 .tile b { font-size: 19px; }
 .chart-title { margin: 4px 0 2px; font-size: 15px; }
 .progress-tabs { margin: 4px 0 12px; }
-.progress-tabs .seg-btn { font-size: 13px; padding: 6px 4px; }
+.progress-tabs .seg-btn, .food-tabs .seg-btn { font-size: 13px; padding: 6px 4px; }
 @media (max-width: 390px) {
-  .progress-tabs .seg-btn { font-size: 11.5px; padding: 6px 2px; }
+  .progress-tabs .seg-btn, .food-tabs .seg-btn { font-size: 11.5px; padding: 6px 2px; }
 }
 
 /* Progress photos: Today card, First-vs-Latest compare, guided camera, history gallery */

@@ -96,6 +96,34 @@ test('built-in chocolates and biscuits can be counted by the piece', () => {
   assert.equal(L.pieceInfo(find('Ferrero Rocher')[1]).one, 'piece');
 });
 
+test('ifctFood formats an official IFCT 2017 row per 100 g', () => {
+  const f = L.ifctFood(['Bengal gram, dal', 'Grain Legumes', 329, 21.55, 'Chan-ki-dal, Boot dail']);
+  assert.deepEqual(f, {
+    name: 'Bengal gram, dal',
+    groupName: 'Grain Legumes',
+    local: 'Chan-ki-dal, Boot dail',
+    serving: '100 g',
+    cal: 329,
+    protein: 21.55,
+    source: 'IFCT 2017',
+  });
+  assert.equal(L.ifctFood(['', 'Grain Legumes', 100, 10]), null);
+  assert.equal(L.ifctFood(['Bad', 'Group', -5, 1]), null);
+});
+
+test('js/ifct.js contains 500+ valid ICMR-NIN IFCT 2017 foods', () => {
+  const rows = require('../js/ifct.js');
+  assert.ok(Array.isArray(rows) && rows.length >= 500, `expected 500+ rows, got ${rows.length}`);
+  for (const row of rows) {
+    assert.equal(row.length, 5, row[0]);
+    const f = L.ifctFood(row);
+    assert.ok(f, `invalid row: ${row[0]}`);
+    assert.ok(f.groupName.length > 0, row[0]);
+    assert.ok(f.cal >= 0 && f.cal < 1000, `${f.name} kcal=${f.cal}`);
+    assert.ok(f.protein >= 0 && f.protein * 4 <= f.cal + 10, `${f.name} protein=${f.protein}`);
+  }
+});
+
 test('built-in food lists are well formed, with no duplicate names', () => {
   const seen = new Set();
   for (const lists of [L.FOODS, L.PACKAGED]) {
