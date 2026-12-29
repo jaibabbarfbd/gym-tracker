@@ -1,5 +1,5 @@
 // Offline support + opening the app when a reminder notification is tapped.
-const CACHE = 'gymtracker-v23';
+const CACHE = 'gymtracker-v24';
 const ASSETS = [
   './',
   'index.html',
