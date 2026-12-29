@@ -839,11 +839,40 @@
     return { ics: out.map(icsFold).join('\r\n') + '\r\n', count };
   }
 
+  // ---------- Progress photos ----------
+  const PHOTO_ANGLES = ['front', 'side', 'back'];
+  const photoId = (date, angle) => `${date}_${angle}`;
+
+  // Today's (or any date's) photos keyed by angle.
+  function photosOnDate(photos, date) {
+    const out = { front: null, side: null, back: null };
+    for (const ph of photos || []) {
+      if (ph && ph.date === date && PHOTO_ANGLES.includes(ph.angle)) out[ph.angle] = ph;
+    }
+    return out;
+  }
+
+  // First vs latest photo logged for a given angle, plus elapsed days.
+  function photoComparePair(photos, angle) {
+    const list = (photos || [])
+      .filter((ph) => ph && ph.angle === angle && ph.date)
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.ts || 0) - (b.ts || 0));
+    if (!list.length) return null;
+    const first = list[0];
+    const latest = list[list.length - 1];
+    return { first, latest, same: first.id === latest.id, days: daysBetween(first.date, latest.date), count: list.length };
+  }
+
+  // Unique dates with at least one photo, newest first.
+  function photoDates(photos) {
+    return [...new Set((photos || []).filter((ph) => ph && ph.date).map((ph) => ph.date))].sort((a, b) => b.localeCompare(a));
+  }
+
   // ---------- Cloud sync ----------
   // An account stores the profile in chunks: 'core' (settings, stack, plans, products…) and one per
   // month ('m2026-10') with that month's logs, so no cloud document grows without limit.
   const LOCAL_ONLY = ['pass', 'notified', 'pub']; // app lock and notification bookkeeping stay on each phone
-  const MONTH_LISTS = ['meals', 'water', 'workouts', 'suppLog', 'body'];
+  const MONTH_LISTS = ['meals', 'water', 'workouts', 'suppLog', 'body', 'photos'];
   const MONTH_MAPS = ['days', 'steps', 'hr'];
   const monthChunk = (date) => `m${String(date || '0000-00').slice(0, 7)}`;
 
@@ -942,6 +971,7 @@
     streakInfo, streakNow, weeklySplit,
     ACTIVITY, GOAL_PACE, bmr, suggestGoals, weightTrend, paceStatus, targetEta,
     liftSeries, strengthIndex, weekStart, weeklyVolume, dailySeries, bodySeries, bodyChange,
+    PHOTO_ANGLES, photoId, photosOnDate, photoComparePair, photoDates,
     LOCAL_ONLY, splitChunks, joinChunks, hashOf, syncBase, merge3,
   };
   root.GymLogic = api;

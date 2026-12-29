@@ -33,6 +33,7 @@
       steps: {}, // date → { phone, manual, health, live }
       hr: {}, // date → { sum, n, min, max } heart-rate samples from a watch
       body: [], // { id, date, weight, waist, chest, arms, thighs, hips, fat } one per date
+      photos: [], // { id: date_angle, date, angle, ts, size, path, synced } progress photos (blobs live in IndexedDB + Firebase Storage)
       plans: [], // { id, name, type, ex: [exercise ids] }
       restTimer: { on: true, secs: 90 },
       tut: { on: false, trimStart: 3, trimEnd: 3 }, // time under tension: Start/Stop set timer, minus setup and re-rack
@@ -108,6 +109,7 @@
     unlocked: new Set(), hiddenAt: 0,
     friendsAt: 0, friendsBusy: false, // last time friends' statuses were fetched
     progressEx: null, progressDaily: 'protein', progressTab: 'body', // Progress tab choices
+    photoAngle: 'front', photoCam: null, photoFacing: 'user', photoTimer: 0, photoGhost: true, photoCountdown: 0, photoSyncStatus: '', photoSyncError: '',
     nativeNotif: 'default', // app: Android notification permission, in notifState() terms
     cloudStatus: 'idle', cloudError: '', // account backup: 'idle' | 'syncing' | 'ok' | 'error'
   };
@@ -226,7 +228,7 @@
     const t = themePref();
     const light = t === 'light' || (t === 'system' && lightQuery.matches);
     document.documentElement.dataset.theme = light ? 'light' : 'dark';
-    $('meta[name="theme-color"]')?.setAttribute('content', light ? '#f2f3f5' : '#07080a');
+    $('meta[name="theme-color"]')?.setAttribute('content', light ? '#f2f2f7' : '#000000');
     GymNative.setBarStyle(light);
   }
   lightQuery.addEventListener?.('change', applyTheme);
@@ -707,6 +709,8 @@
       </section>
 
       ${trainingCard(p, t, done)}
+
+      ${photosTodayCard(p, t)}
 
       <section class="card">
         <div class="card-head"><h2>Gym membership</h2>${ms.state === 'none' ? '' : `<span class="pill ${ms.state}">${memberBadge}</span>`}</div>
@@ -1248,11 +1252,146 @@
     </section>`;
   }
 
-  const PROGRESS_TABS = { body: 'Body', strength: 'Strength', volume: 'Volume', food: 'Nutrition' };
+  // ---------- Progress photos ----------
+  function weightOnDate(p, date) {
+    const rec = (p.body || []).find((b) => b.date === date && b.weight > 0);
+    return rec ? `${L.fmtW(rec.weight)} kg` : '';
+  }
+
+  function photoImgHtml(p, ph, cls = '', alt = '') {
+    if (!ph) return '';
+    const url = GymPhotos.getCachedUrl(p.id, ph.path);
+    const label = alt || `${GymPhotos.angleInfo(ph.angle).label} photo from ${L.fmtDate(ph.date)}`;
+    return `<img class="${cls}" data-photo-path="${esc(ph.path)}" data-photo-id="${esc(ph.id)}" alt="${esc(label)}" ${url ? `src="${url}"` : 'hidden'} loading="lazy">`;
+  }
+
+  function photosTodayCard(p, t) {
+    const day = L.photosOnDate(p.photos, t);
+    const done = GymPhotos.ANGLES.filter((a) => !!day[a.id]).length;
+    const pills = GymPhotos.ANGLES.map((a) => {
+      const ok = !!day[a.id];
+      return `<button class="photo-slot ${ok ? 'done' : ''}" data-action="photo-open-cam" data-angle="${a.id}" data-guided="0">
+        <span>${ok ? '✓' : '○'}</span><b>${a.label}</b>
+      </button>`;
+    }).join('');
+    return `<section class="card">
+      <div class="card-head">
+        <h2>Progress photos</h2>
+        <button class="link" data-action="photo-goto">Compare →</button>
+      </div>
+      <div class="photo-today-row">${pills}</div>
+      <p class="muted small">${done === 3 ? 'All 3 angles logged today ✓' : `${done} of 3 angles logged today. Same lighting & distance makes comparisons clear.`}</p>
+      <button class="btn ${done === 3 ? '' : 'primary '}block" data-action="photo-open-cam" data-guided="1">
+        📷 ${done === 3 ? 'Retake today\'s photos' : done ? 'Finish today\'s photos' : 'Take today\'s photos'}
+      </button>
+    </section>`;
+  }
+
+  function photosView(p, t) {
+    const angle = L.PHOTO_ANGLES.includes(ui.photoAngle) ? ui.photoAngle : 'front';
+    const pair = L.photoComparePair(p.photos, angle);
+    const day = L.photosOnDate(p.photos, t);
+    const dates = L.photoDates(p.photos);
+    const unsynced = (p.photos || []).filter((ph) => !ph.synced).length;
+
+    let compareBody;
+    if (!pair) {
+      compareBody = `<p class="muted small">No <b>${GymPhotos.angleInfo(angle).label}</b> photo logged yet. Take your first one today to start your comparison.</p>`;
+    } else if (pair.same) {
+      const w = weightOnDate(p, pair.first.date);
+      compareBody = `<div class="photo-compare">
+        <button class="photo-cmp-item" data-action="photo-view" data-id="${esc(pair.first.id)}">
+          <div class="photo-frame">${photoImgHtml(p, pair.first)}<div class="photo-ph" data-photo-ph="${esc(pair.first.path)}">Loading…</div></div>
+          <span class="photo-tag">First</span>
+          <span class="muted small">${L.fmtDate(pair.first.date)}${w ? ` · ${w}` : ''}</span>
+        </button>
+        <div class="photo-cmp-item photo-cmp-empty">
+          <button class="photo-frame photo-frame-btn" data-action="photo-open-cam" data-angle="${angle}" data-guided="0">
+            <span class="photo-add-ico">📷</span>
+            <span class="muted small">Log another ${GymPhotos.angleInfo(angle).label.toLowerCase()} photo on a later day to compare</span>
+          </button>
+          <span class="photo-tag">Latest</span>
+          <span class="muted small">Waiting…</span>
+        </div>
+      </div>`;
+    } else {
+      const w1 = weightOnDate(p, pair.first.date);
+      const w2 = weightOnDate(p, pair.latest.date);
+      compareBody = `<p class="muted small photo-span"><b>${plural(pair.days, 'day')}</b> apart · ${plural(pair.count, 'photo')} total</p>
+      <div class="photo-compare">
+        <button class="photo-cmp-item" data-action="photo-view" data-id="${esc(pair.first.id)}">
+          <div class="photo-frame">${photoImgHtml(p, pair.first)}<div class="photo-ph" data-photo-ph="${esc(pair.first.path)}">Loading…</div></div>
+          <span class="photo-tag">First</span>
+          <span class="muted small">${L.fmtDate(pair.first.date)}${w1 ? ` · ${w1}` : ''}</span>
+        </button>
+        <button class="photo-cmp-item" data-action="photo-view" data-id="${esc(pair.latest.id)}">
+          <div class="photo-frame">${photoImgHtml(p, pair.latest)}<div class="photo-ph" data-photo-ph="${esc(pair.latest.path)}">Loading…</div></div>
+          <span class="photo-tag latest">Latest</span>
+          <span class="muted small">${L.fmtDate(pair.latest.date)}${w2 ? ` · ${w2}` : ''}</span>
+        </button>
+      </div>`;
+    }
+
+    const syncNote = !db.cloud?.uid || !GymCloud.configured
+      ? 'Saved on this phone. Sign in under <b>More → Account & backup</b> to sync photos to the cloud.'
+      : ui.photoSyncStatus === 'syncing' ? '☁️ Syncing photos…'
+      : ui.photoSyncStatus === 'error' ? `<span class="warn-text">⚠️ ${esc(ui.photoSyncError)}</span> Photos are still saved safely on this phone.`
+      : unsynced ? `☁️ ${plural(unsynced, 'photo')} waiting to upload.`
+      : (p.photos || []).length ? '☁️ All photos synced to your account.' : '';
+
+    const gallery = dates.length
+      ? `<section class="card">
+          <h2>History</h2>
+          ${dates.map((d) => {
+            const slots = L.photosOnDate(p.photos, d);
+            const w = weightOnDate(p, d);
+            return `<div class="photo-day">
+              <div class="photo-day-head"><b>${L.fmtDate(d)}</b><span class="muted small">${w || L.relDay(d, t)}</span></div>
+              <div class="photo-day-grid">${GymPhotos.ANGLES.map((a) => {
+                const ph = slots[a.id];
+                if (!ph) {
+                  return d === t
+                    ? `<button class="photo-thumb empty" data-action="photo-open-cam" data-angle="${a.id}" data-guided="0"><span>+</span><small>${a.short}</small></button>`
+                    : `<div class="photo-thumb missing"><small>${a.short}</small></div>`;
+                }
+                return `<button class="photo-thumb" data-action="photo-view" data-id="${esc(ph.id)}">
+                  ${photoImgHtml(p, ph)}<div class="photo-ph" data-photo-ph="${esc(ph.path)}">…</div>
+                  <span class="photo-thumb-lbl">${a.short}${ph.synced ? '' : ' •'}</span>
+                </button>`;
+              }).join('')}</div>
+            </div>`;
+          }).join('')}
+        </section>`
+      : '';
+
+    return `<section class="card">
+        <div class="card-head"><h2>First vs Latest</h2>${pair && !pair.same ? `<span class="pill ok">${plural(pair.days, 'day')}</span>` : ''}</div>
+        <div class="seg" role="group" aria-label="Angle">${GymPhotos.ANGLES.map((a) => `<button class="seg-btn ${a.id === angle ? 'active' : ''}" data-action="photo-angle" data-angle="${a.id}" aria-pressed="${a.id === angle}">${a.label}</button>`).join('')}</div>
+        ${compareBody}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Today's check-in</h2><span class="muted small">${L.fmtDate(t)}</span></div>
+        <div class="photo-angle-list">${GymPhotos.ANGLES.map((a) => {
+          const ok = !!day[a.id];
+          return `<div class="photo-angle-row">
+            <div class="grow">
+              <b>${ok ? '✓ ' : ''}${a.label}</b>
+              <p class="muted small">${a.tip}</p>
+            </div>
+            <button class="btn small ${ok ? '' : 'primary'}" data-action="photo-open-cam" data-angle="${a.id}" data-guided="0">${ok ? 'Retake' : 'Take'}</button>
+          </div>`;
+        }).join('')}</div>
+        <button class="btn primary block" data-action="photo-open-cam" data-guided="1">📷 Start guided session (Front → Side → Back)</button>
+        ${syncNote ? `<p class="muted small photo-sync-note">${syncNote}${db.cloud?.uid && GymCloud.configured && ui.photoSyncStatus !== 'syncing' ? ' <button class="link small" data-action="photo-sync">Sync now</button>' : ''}</p>` : ''}
+      </section>
+      ${gallery}`;
+  }
+
+  const PROGRESS_TABS = { body: 'Body', photos: 'Photos', strength: 'Strength', volume: 'Volume', food: 'Nutrition' };
   function progressView(p) {
     const t = today();
     const k = PROGRESS_TABS[ui.progressTab] ? ui.progressTab : 'body';
-    const detail = { body: () => bodyCard(p, t), strength: () => liftCard(p), volume: () => volumeCard(p, t), food: () => dailyCard(p, t) }[k]();
+    const detail = { body: () => bodyCard(p, t), photos: () => photosView(p, t), strength: () => liftCard(p), volume: () => volumeCard(p, t), food: () => dailyCard(p, t) }[k]();
     return `<h1 class="page-title">Progress</h1>
       ${overviewCard(p, t)}
       ${goalCard(p, t)}
@@ -1977,6 +2116,7 @@
   const isSheetOpen = () => !$('#sheet').hidden && !$('#sheet').classList.contains('closing');
   function openSheet(html) {
     GymScan.stop();
+    stopPhotoCam();
     const s = $('#sheet');
     clearTimeout(sheetTimer);
     s.classList.remove('closing', 'dragging');
@@ -1985,9 +2125,11 @@
     s.firstElementChild.innerHTML = html;
     s.hidden = false;
     document.body.classList.add('no-scroll');
+    updateSegThumbs(s);
   }
   function closeSheet() {
     GymScan.stop();
+    stopPhotoCam();
     const s = $('#sheet');
     if (!isSheetOpen()) return;
     document.body.classList.remove('no-scroll');
@@ -2091,6 +2233,39 @@
     setTimeout(() => view.classList.remove('view-enter'), 650);
   }
 
+  // Positions a sliding iOS thumb behind the active button inside every .seg control.
+  // Remembers each group's previous position so switching slides smoothly even across re-renders.
+  const segLast = new Map();
+  function updateSegThumbs(scope = document) {
+    scope.querySelectorAll('.seg').forEach((seg) => {
+      const btns = [...seg.querySelectorAll('.seg-btn')];
+      const active = seg.querySelector('.seg-btn.active');
+      if (btns.length < 2 || !active) return;
+      let thumb = seg.querySelector(':scope > .seg-thumb');
+      if (!thumb) {
+        thumb = document.createElement('span');
+        thumb.className = 'seg-thumb';
+        thumb.setAttribute('aria-hidden', 'true');
+        seg.prepend(thumb);
+      }
+      seg.classList.add('has-thumb');
+      const key = seg.getAttribute('aria-label') || btns.map((b) => b.textContent.trim()).join('|');
+      const prev = segLast.get(key);
+      const next = { x: active.offsetLeft, w: active.offsetWidth };
+      if (!next.w) return;
+      if (prev && (prev.x !== next.x || prev.w !== next.w)) {
+        thumb.style.transition = 'none';
+        thumb.style.transform = `translateX(${prev.x}px)`;
+        thumb.style.width = `${prev.w}px`;
+        thumb.offsetWidth; // flush so the spring transition plays from prev → next
+        thumb.style.transition = '';
+      }
+      thumb.style.transform = `translateX(${next.x}px)`;
+      thumb.style.width = `${next.w}px`;
+      segLast.set(key, next);
+    });
+  }
+
   function render() {
     const p = me();
     const chip = $('#profile-chip');
@@ -2113,8 +2288,10 @@
       // Re-check friends when their info is on screen; sooner on Workout when syncing someone.
       const maxAge = ui.tab === 'workout' && p.follow ? 15000 : 60000;
       if ((ui.tab === 'today' || ui.tab === 'workout') && p.friends.length && Date.now() - ui.friendsAt > maxAge) pollFriends();
+      if (ui.tab === 'progress' && ui.progressTab === 'photos') hydratePhotoImages(p);
     }
     watchTitle();
+    updateSegThumbs();
     updateLive(false);
     updateRest();
     updateWakeLock();
@@ -2477,6 +2654,7 @@
   function deleteProfile(p) {
     // Don't leave the step counter or a watch recording for a profile that's gone.
     if (hrm.status !== 'off' && hrm.pid === p.id) disconnectWatch();
+    GymPhotos.clearProfile(p.id);
     db.profiles = db.profiles.filter((x) => x !== p);
     db.activeId = db.profiles[0]?.id || null;
     ui.unlocked.delete(p.id);
@@ -2573,7 +2751,319 @@
     save(false);
     if (L.hashOf(result) !== L.hashOf(merged)) queueSync(1500); // edits made while syncing
     if (changedHere && !isTyping() && !isSheetOpen()) render();
+    syncPhotos();
     return true;
+  }
+
+  // ---------- Progress photos: camera, storage & cloud sync ----------
+  let photoCountdownTimer = null;
+  let photoSyncRun = null;
+
+  function stopPhotoCam() {
+    clearInterval(photoCountdownTimer);
+    photoCountdownTimer = null;
+    ui.photoCountdown = 0;
+    GymPhotos.stopCamera();
+  }
+
+  // Loads a photo blob from IndexedDB first; if missing and signed in, downloads from Firebase Storage.
+  async function loadPhotoBlob(p, ph) {
+    if (!ph?.path) return null;
+    let blob = await GymPhotos.getLocal(p.id, ph.path);
+    if (blob) return blob;
+    if (db.cloud?.uid && GymCloud.configured && navigator.onLine) {
+      try {
+        blob = await GymCloud.downloadPhoto(db.cloud.uid, ph.path);
+        if (blob) await GymPhotos.putLocal(p.id, ph.path, blob);
+        return blob;
+      } catch (e) { /* offline or not uploaded yet */ }
+    }
+    return null;
+  }
+
+  function hydratePhotoImages(p) {
+    const imgs = [...document.querySelectorAll('img[data-photo-path]')];
+    if (!imgs.length) return;
+    const seen = new Set();
+    for (const img of imgs) {
+      const path = img.dataset.photoPath;
+      if (seen.has(path)) continue;
+      seen.add(path);
+      const ph = (p.photos || []).find((x) => x.path === path);
+      if (!ph) continue;
+      const cached = GymPhotos.getCachedUrl(p.id, path);
+      if (cached) {
+        applyPhotoUrl(path, cached);
+        continue;
+      }
+      loadPhotoBlob(p, ph).then((blob) => {
+        if (!blob) {
+          document.querySelectorAll(`[data-photo-ph="${CSS.escape(path)}"]`).forEach((el) => { el.textContent = 'Offline'; });
+          return;
+        }
+        const url = GymPhotos.cacheUrl(GymPhotos.blobKey(p.id, path), blob);
+        applyPhotoUrl(path, url);
+      });
+    }
+  }
+
+  function applyPhotoUrl(path, url) {
+    const escPath = CSS.escape(path);
+    document.querySelectorAll(`img[data-photo-path="${escPath}"]`).forEach((el) => {
+      el.src = url;
+      el.hidden = false;
+    });
+    document.querySelectorAll(`[data-photo-ph="${escPath}"]`).forEach((el) => {
+      el.hidden = true;
+    });
+  }
+
+  function syncPhotos() {
+    if (!db.cloud?.uid || !GymCloud.configured || !navigator.onLine) return Promise.resolve();
+    const p = me();
+    if (!p) return Promise.resolve();
+    if (photoSyncRun) return photoSyncRun;
+    const pending = (p.photos || []).filter((ph) => !ph.synced);
+    if (!pending.length) return Promise.resolve();
+
+    ui.photoSyncStatus = 'syncing';
+    ui.photoSyncError = '';
+    photoSyncRun = (async () => {
+      const uidNow = db.cloud.uid;
+      try {
+        for (const ph of pending) {
+          if (db.cloud?.uid !== uidNow) break;
+          const blob = await GymPhotos.getLocal(p.id, ph.path);
+          if (!blob) continue; // another phone may not have uploaded it yet
+          await GymCloud.uploadPhoto(uidNow, ph.path, blob);
+          const cur = me();
+          const rec = cur?.photos?.find((x) => x.id === ph.id && x.path === ph.path);
+          if (rec) rec.synced = true;
+        }
+        ui.photoSyncStatus = 'ok';
+        save(); // push synced: true metadata
+      } catch (e) {
+        ui.photoSyncStatus = 'error';
+        ui.photoSyncError = GymCloud.errorText(e);
+      } finally {
+        photoSyncRun = null;
+        if (ui.tab === 'progress' && ui.progressTab === 'photos' && !isSheetOpen()) render();
+      }
+    })();
+    return photoSyncRun;
+  }
+
+  // Picks the most recent previous photo for that angle (used as the ghost overlay for alignment).
+  function prevPhotoForAngle(p, angle, excludeDate) {
+    return (p.photos || [])
+      .filter((ph) => ph.angle === angle && ph.date !== excludeDate)
+      .sort((a, b) => b.date.localeCompare(a.date) || (b.ts || 0) - (a.ts || 0))[0] || null;
+  }
+
+  function photoCamSheet(p) {
+    const cam = ui.photoCam || { angle: 'front', guided: true };
+    const info = GymPhotos.angleInfo(cam.angle);
+    const t = today();
+    const day = L.photosOnDate(p.photos, t);
+    const prev = prevPhotoForAngle(p, cam.angle, t);
+    const mirror = ui.photoFacing === 'user';
+    const ghostUrl = prev ? GymPhotos.getCachedUrl(p.id, prev.path) : '';
+    const timerOpts = [0, 3, 10];
+    return `<div class="sheet-head"><h2>${info.label} photo</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <div class="seg photo-cam-angles" role="group" aria-label="Angle">${GymPhotos.ANGLES.map((a) => `<button class="seg-btn ${a.id === cam.angle ? 'active' : ''}" data-action="photo-cam-angle" data-angle="${a.id}">${day[a.id] ? '✓ ' : ''}${a.short}</button>`).join('')}</div>
+      <div class="photo-cam-box">
+        <video id="photo-video" playsinline muted autoplay class="${mirror ? 'mirror' : ''}"></video>
+        ${prev && ui.photoGhost ? `<img id="photo-ghost" class="photo-ghost" alt="" ${ghostUrl ? `src="${ghostUrl}"` : 'hidden'}>` : ''}
+        <svg class="photo-guide" viewBox="0 0 200 300" aria-hidden="true">${info.guide}</svg>
+        <div class="photo-countdown" id="photo-countdown" hidden></div>
+        <div class="photo-flash" id="photo-flash" hidden></div>
+      </div>
+      <p class="muted small photo-cam-tip" id="photo-cam-status">${esc(info.tip)}</p>
+      <div class="photo-cam-opts">
+        <div class="photo-timer-row" role="group" aria-label="Timer">
+          <span class="muted small">⏱</span>
+          ${timerOpts.map((sec) => `<button class="chip ${ui.photoTimer === sec ? 'active' : ''}" data-action="photo-timer" data-sec="${sec}">${sec ? `${sec}s` : 'Off'}</button>`).join('')}
+        </div>
+        ${prev ? `<button class="chip ${ui.photoGhost ? 'active' : ''}" data-action="photo-ghost">${ui.photoGhost ? '👻 Ghost on' : 'Ghost off'}</button>` : ''}
+      </div>
+      <div class="photo-cam-controls">
+        <label class="btn small">Gallery<input type="file" accept="image/*" data-photo-file hidden></label>
+        <button class="photo-shutter" data-action="photo-snap" aria-label="Take photo"><span></span></button>
+        <button class="btn small" data-action="photo-flip">🔄 Flip</button>
+      </div>`;
+  }
+
+  async function openPhotoCam(angle, guided) {
+    const p = me();
+    const t = today();
+    const day = L.photosOnDate(p.photos, t);
+    const startAngle = angle && L.PHOTO_ANGLES.includes(angle)
+      ? angle
+      : (GymPhotos.ANGLES.find((a) => !day[a.id])?.id || 'front');
+    ui.photoCam = { angle: startAngle, guided: !!guided };
+    openSheet(photoCamSheet(p));
+    await startPhotoCam();
+  }
+
+  async function startPhotoCam() {
+    const status = (msg) => { const el = $('#photo-cam-status'); if (el) el.textContent = msg; };
+    const p = me();
+    const cam = ui.photoCam;
+    if (!p || !cam) return;
+    // Load ghost overlay photo if available.
+    const prev = prevPhotoForAngle(p, cam.angle, today());
+    if (prev && ui.photoGhost) {
+      loadPhotoBlob(p, prev).then((blob) => {
+        const el = $('#photo-ghost');
+        if (!el || !blob) return;
+        el.src = GymPhotos.cacheUrl(GymPhotos.blobKey(p.id, prev.path), blob);
+        el.hidden = false;
+      });
+    }
+    if (!GymPhotos.cameraSupported()) {
+      status('Camera isn\'t available in this browser. Tap Gallery to choose a photo instead.');
+      return;
+    }
+    const video = $('#photo-video');
+    if (!video) return;
+    try {
+      const ok = await GymPhotos.startCamera(video, ui.photoFacing);
+      if (ok) status(GymPhotos.angleInfo(cam.angle).tip);
+    } catch (e) {
+      status(e?.name === 'NotAllowedError'
+        ? 'Camera access is blocked. Allow camera permission in settings, or tap Gallery to choose a photo.'
+        : 'Couldn\'t open the camera. Tap Gallery to choose a photo instead.');
+    }
+  }
+
+  function triggerSnapCountdown() {
+    const video = $('#photo-video');
+    if (!video || !video.videoWidth) {
+      toast('Camera not ready. Use Gallery to upload a photo.');
+      return;
+    }
+    if (photoCountdownTimer) { // tapping shutter during countdown cancels it
+      clearInterval(photoCountdownTimer);
+      photoCountdownTimer = null;
+      const cd = $('#photo-countdown');
+      if (cd) cd.hidden = true;
+      return;
+    }
+    const doSnap = async () => {
+      const flash = $('#photo-flash');
+      if (flash) {
+        flash.hidden = false;
+        setTimeout(() => { flash.hidden = true; }, 160);
+      }
+      buzz(18);
+      try {
+        const blob = await GymPhotos.captureFrame(video, ui.photoFacing === 'user');
+        await saveCapturedPhoto(ui.photoCam.angle, blob, !!ui.photoCam.guided);
+      } catch (e) {
+        toast('Couldn\'t capture photo. Try again.');
+      }
+    };
+    const secs = ui.photoTimer || 0;
+    if (!secs) return doSnap();
+    let left = secs;
+    const cd = $('#photo-countdown');
+    if (cd) { cd.textContent = String(left); cd.hidden = false; }
+    photoCountdownTimer = setInterval(() => {
+      left--;
+      if (left <= 0) {
+        clearInterval(photoCountdownTimer);
+        photoCountdownTimer = null;
+        if (cd) cd.hidden = true;
+        doSnap();
+      } else {
+        if (cd) cd.textContent = String(left);
+        buzz(8);
+      }
+    }, 1000);
+  }
+
+  async function saveCapturedPhoto(angle, blob, guided) {
+    const p = me();
+    if (!p) return;
+    const t = today();
+    const id = L.photoId(t, angle);
+    const ts = Date.now();
+    const path = `${id}_${ts}.jpg`;
+    const old = (p.photos || []).find((x) => x.id === id);
+
+    try {
+      await GymPhotos.putLocal(p.id, path, blob);
+    } catch (e) {
+      toast('Couldn\'t save photo. Is storage full?');
+      return;
+    }
+    GymPhotos.cacheUrl(GymPhotos.blobKey(p.id, path), blob);
+    if (old && old.path && old.path !== path) {
+      GymPhotos.delLocal(p.id, old.path);
+      if (old.synced && db.cloud?.uid && GymCloud.configured) {
+        GymCloud.deletePhoto(db.cloud.uid, old.path).catch(() => {});
+      }
+    }
+
+    const rec = { id, date: t, angle, ts, size: blob.size, path, synced: false };
+    p.photos = [...(p.photos || []).filter((x) => x.id !== id), rec];
+    ui.photoAngle = angle;
+    save();
+    syncPhotos();
+
+    const label = GymPhotos.angleInfo(angle).label;
+    if (guided) {
+      const day = L.photosOnDate(p.photos, t);
+      const next = GymPhotos.ANGLES.find((a) => !day[a.id]);
+      if (next) {
+        toast(`${label} saved ✓ Next: ${next.label}`);
+        ui.photoCam = { angle: next.id, guided: true };
+        openSheet(photoCamSheet(p));
+        await startPhotoCam();
+        render();
+        return;
+      }
+      toast('All 3 progress photos saved! 💪');
+    } else {
+      toast(`${label} photo saved ✓`);
+    }
+    closeSheet();
+    render();
+  }
+
+  function viewPhotoSheet(ph) {
+    const p = me();
+    if (!p || !ph) return;
+    const info = GymPhotos.angleInfo(ph.angle);
+    const w = weightOnDate(p, ph.date);
+    const url = GymPhotos.getCachedUrl(p.id, ph.path);
+    openSheet(`<div class="sheet-head"><h2>${info.label} · ${L.fmtDate(ph.date)}</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <div class="photo-full-wrap">
+        <img class="photo-full" data-photo-path="${esc(ph.path)}" alt="${esc(info.label)} photo from ${esc(L.fmtDate(ph.date))}" ${url ? `src="${url}"` : 'hidden'}>
+        <div class="photo-ph" data-photo-ph="${esc(ph.path)}" ${url ? 'hidden' : ''}>Loading…</div>
+      </div>
+      <p class="muted small">${w ? `Weight: <b>${w}</b> · ` : ''}${ph.synced ? '☁️ Synced to account' : db.cloud?.uid ? '☁️ Waiting to upload' : 'Saved on this phone'}</p>
+      <div class="row">
+        ${ph.date === today() ? `<button class="btn grow" data-action="photo-open-cam" data-angle="${ph.angle}" data-guided="0">📷 Retake</button>` : ''}
+        <button class="btn danger" data-action="photo-del" data-id="${esc(ph.id)}">Delete</button>
+      </div>`);
+    hydratePhotoImages(p);
+  }
+
+  async function deletePhoto(id) {
+    const p = me();
+    const ph = (p?.photos || []).find((x) => x.id === id);
+    if (!ph) return;
+    if (!confirm(`Delete your ${GymPhotos.angleInfo(ph.angle).label} photo from ${L.fmtDate(ph.date)}?`)) return;
+    p.photos = p.photos.filter((x) => x.id !== id);
+    await GymPhotos.delLocal(p.id, ph.path);
+    if (ph.synced && db.cloud?.uid && GymCloud.configured) {
+      GymCloud.deletePhoto(db.cloud.uid, ph.path).catch(() => {});
+    }
+    save();
+    closeSheet();
+    render();
+    toast('Photo deleted');
   }
 
   function cloudLine() {
@@ -3115,6 +3605,53 @@
     },
     'progress-daily'(el) {
       ui.progressDaily = el.dataset.k;
+      render();
+    },
+    'photo-goto'() {
+      ui.progressTab = 'photos';
+      switchTab('progress');
+    },
+    'photo-angle'(el) {
+      ui.photoAngle = el.dataset.angle;
+      render();
+    },
+    'photo-open-cam'(el) {
+      openPhotoCam(el.dataset.angle || '', el.dataset.guided === '1');
+    },
+    async 'photo-cam-angle'(el) {
+      if (!ui.photoCam) return;
+      ui.photoCam.angle = el.dataset.angle;
+      openSheet(photoCamSheet(me()));
+      await startPhotoCam();
+    },
+    'photo-timer'(el) {
+      ui.photoTimer = +el.dataset.sec || 0;
+      document.querySelectorAll('.photo-timer-row .chip').forEach((c) => c.classList.toggle('active', +c.dataset.sec === ui.photoTimer));
+    },
+    async 'photo-ghost'() {
+      ui.photoGhost = !ui.photoGhost;
+      if (!ui.photoCam) return;
+      openSheet(photoCamSheet(me()));
+      await startPhotoCam();
+    },
+    async 'photo-flip'() {
+      ui.photoFacing = ui.photoFacing === 'user' ? 'environment' : 'user';
+      if (!ui.photoCam) return;
+      openSheet(photoCamSheet(me()));
+      await startPhotoCam();
+    },
+    'photo-snap'() {
+      triggerSnapCountdown();
+    },
+    'photo-view'(el) {
+      const ph = (me()?.photos || []).find((x) => x.id === el.dataset.id);
+      if (ph) viewPhotoSheet(ph);
+    },
+    'photo-del'(el) {
+      deletePhoto(el.dataset.id);
+    },
+    'photo-sync'() {
+      syncPhotos();
       render();
     },
     'rest-adj'(el) {
@@ -3901,6 +4438,13 @@
   document.addEventListener('change', (e) => {
     if (e.target.matches('[data-import]')) {
       importFile(e.target);
+    } else if (e.target.matches('[data-photo-file]')) {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || !ui.photoCam) return;
+      GymPhotos.compressFile(file)
+        .then((blob) => saveCapturedPhoto(ui.photoCam.angle, blob, !!ui.photoCam.guided))
+        .catch(() => toast('Couldn\'t read that image.'));
     } else if (e.target.matches('form[data-form="supp"] [name="product"]')) {
       // Picking a protein powder / gainer fills in its brand, serving and nutrition.
       const [src, i] = e.target.value.split(':');
@@ -3957,6 +4501,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       ui.hiddenAt = Date.now();
+      stopPhotoCam();
       if (hrm.status !== 'off') save(); // heart rate is saved in batches
       if (syncTimer) cloudSync(); // upload a pending change before the phone suspends the app
       return;
@@ -3985,7 +4530,9 @@
   window.addEventListener('online', () => {
     syncTick();
     cloudSync();
+    syncPhotos();
   });
+  window.addEventListener('resize', () => updateSegThumbs());
 
   if (db.restRun && db.restRun.end < Date.now() - 3000) db.restRun = null;
   initSheetDrag();

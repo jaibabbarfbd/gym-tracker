@@ -18,7 +18,7 @@
       // No popup/redirect helper here, so email sign-in also works inside the Android app.
       // Google sign-in passes the helper itself (see signInWithGoogle).
       const auth = A.initializeAuth(app, { persistence: [A.indexedDBLocalPersistence, A.browserLocalPersistence] });
-      return { auth, db: F.getFirestore(app), A, F };
+      return { app, auth, db: F.getFirestore(app), A, F };
     })();
     loading.catch(() => { loading = null; }); // offline: try again next time
     return loading;
@@ -115,6 +115,38 @@
     await fb.A.deleteUser(user);
   }
 
+  // ---------- Firebase Storage (progress photos, loaded on demand) ----------
+  let storageLoading = null;
+  function loadStorage() {
+    storageLoading = storageLoading || (async () => {
+      const [fb, S] = await Promise.all([load(), import(`${CDN}/firebase-storage.js`)]);
+      return { storage: S.getStorage(fb.app), S };
+    })();
+    storageLoading.catch(() => { storageLoading = null; });
+    return storageLoading;
+  }
+
+  const photoRef = ({ storage, S }, uid, path) => S.ref(storage, `users/${uid}/photos/${path}`);
+
+  async function uploadPhoto(uid, path, blob) {
+    const st = await loadStorage();
+    await st.S.uploadBytes(photoRef(st, uid, path), blob, { contentType: 'image/jpeg', cacheControl: 'private, max-age=31536000' });
+  }
+
+  async function downloadPhoto(uid, path) {
+    const st = await loadStorage();
+    return st.S.getBlob(photoRef(st, uid, path));
+  }
+
+  async function deletePhoto(uid, path) {
+    const st = await loadStorage();
+    try {
+      await st.S.deleteObject(photoRef(st, uid, path));
+    } catch (e) {
+      if (e?.code !== 'storage/object-not-found') throw e;
+    }
+  }
+
   const MESSAGES = {
     'auth/invalid-email': 'That email address doesn\'t look right.',
     'auth/missing-email': 'Enter your email address.',
@@ -135,6 +167,11 @@
     'auth/requires-recent-login': 'Please sign in again first.',
     'permission-denied': 'Your account isn\'t allowed to save here. Sign out and back in.',
     'unavailable': 'No internet connection.',
+    'storage/unauthorized': 'Photo cloud storage isn\'t allowed yet. Check Storage rules in Firebase.',
+    'storage/unauthenticated': 'Please sign in again to sync photos.',
+    'storage/quota-exceeded': 'Firebase photo storage limit reached.',
+    'storage/retry-limit-exceeded': 'Photo sync timed out. Try again on Wi-Fi.',
+    'storage/canceled': 'Photo upload cancelled.',
   };
   // The person closed the Google window themselves: nothing to report.
   const cancelled = (e) => ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e?.code);
@@ -144,5 +181,10 @@
     return `Something went wrong${e?.code ? ` (${e.code})` : ''}. Try again.`;
   }
 
-  root.GymCloud = { configured, preload, currentUser, signUp, signIn, signInWithGoogle, signOut, resetPassword, getMeta, getChunks, commit, deleteAccount, errorText, cancelled };
+  root.GymCloud = {
+    configured, preload, currentUser, signUp, signIn, signInWithGoogle, signOut, resetPassword,
+    getMeta, getChunks, commit, deleteAccount,
+    uploadPhoto, downloadPhoto, deletePhoto,
+    errorText, cancelled,
+  };
 })(window);
