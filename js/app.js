@@ -2766,16 +2766,19 @@
     GymPhotos.stopCamera();
   }
 
-  // Loads a photo blob from IndexedDB first; if missing and signed in, downloads from Firebase Storage.
+  // Loads a photo blob from IndexedDB first; if missing and signed in, downloads from Firestore.
   async function loadPhotoBlob(p, ph) {
     if (!ph?.path) return null;
     let blob = await GymPhotos.getLocal(p.id, ph.path);
     if (blob) return blob;
     if (db.cloud?.uid && GymCloud.configured && navigator.onLine) {
       try {
-        blob = await GymCloud.downloadPhoto(db.cloud.uid, ph.path);
-        if (blob) await GymPhotos.putLocal(p.id, ph.path, blob);
-        return blob;
+        const doc = await GymCloud.downloadPhoto(db.cloud.uid, ph.path);
+        if (doc?.data) {
+          blob = GymPhotos.base64ToBlob(doc.data, doc.type || 'image/jpeg');
+          await GymPhotos.putLocal(p.id, ph.path, blob);
+          return blob;
+        }
       } catch (e) { /* offline or not uploaded yet */ }
     }
     return null;
@@ -2833,9 +2836,12 @@
       try {
         for (const ph of pending) {
           if (db.cloud?.uid !== uidNow) break;
-          const blob = await GymPhotos.getLocal(p.id, ph.path);
+          let blob = await GymPhotos.getLocal(p.id, ph.path);
           if (!blob) continue; // another phone may not have uploaded it yet
-          await GymCloud.uploadPhoto(uidNow, ph.path, blob);
+          // Guard against Firestore's 1 MiB document limit (base64 expands binary size by ~33%).
+          if (blob.size > 650 * 1024) blob = await GymPhotos.compressFile(blob, 760, 0.62);
+          const b64 = await GymPhotos.blobToBase64(blob);
+          await GymCloud.uploadPhoto(uidNow, ph.path, b64);
           const cur = me();
           const rec = cur?.photos?.find((x) => x.id === ph.id && x.path === ph.path);
           if (rec) rec.synced = true;

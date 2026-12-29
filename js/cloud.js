@@ -111,40 +111,34 @@
     const batch = fb.F.writeBatch(fb.db);
     for (const name of Object.keys(meta.hashes || {})) batch.delete(chunkRef(fb, user.uid, name));
     batch.delete(metaRef(fb, user.uid));
+    try {
+      const photosSnap = await fb.F.getDocs(fb.F.collection(fb.db, 'users', user.uid, 'photos'));
+      photosSnap.forEach((d) => batch.delete(d.ref));
+    } catch (e) { /* no photos stored */ }
     await batch.commit();
     await fb.A.deleteUser(user);
   }
 
-  // ---------- Firebase Storage (progress photos, loaded on demand) ----------
-  let storageLoading = null;
-  function loadStorage() {
-    storageLoading = storageLoading || (async () => {
-      const [fb, S] = await Promise.all([load(), import(`${CDN}/firebase-storage.js`)]);
-      return { storage: S.getStorage(fb.app), S };
-    })();
-    storageLoading.catch(() => { storageLoading = null; });
-    return storageLoading;
+  // ---------- Progress photos (stored in Firestore on the free Spark plan) ----------
+  // Each compressed JPEG (~50-120 KB) is saved as base64 at users/{uid}/photos/{id},
+  // so cloud sync works with existing firestore.rules and requires no Blaze billing plan.
+  const photoDocRef = ({ F, db }, uid, id) => F.doc(db, 'users', uid, 'photos', id);
+
+  async function uploadPhoto(uid, id, base64Data) {
+    const fb = await load();
+    await fb.F.setDoc(photoDocRef(fb, uid, id), { data: base64Data, type: 'image/jpeg', at: Date.now() });
   }
 
-  const photoRef = ({ storage, S }, uid, path) => S.ref(storage, `users/${uid}/photos/${path}`);
-
-  async function uploadPhoto(uid, path, blob) {
-    const st = await loadStorage();
-    await st.S.uploadBytes(photoRef(st, uid, path), blob, { contentType: 'image/jpeg', cacheControl: 'private, max-age=31536000' });
+  async function downloadPhoto(uid, id) {
+    const fb = await load();
+    const snap = await fb.F.getDoc(photoDocRef(fb, uid, id));
+    if (!snap.exists()) return null;
+    return snap.data() || null;
   }
 
-  async function downloadPhoto(uid, path) {
-    const st = await loadStorage();
-    return st.S.getBlob(photoRef(st, uid, path));
-  }
-
-  async function deletePhoto(uid, path) {
-    const st = await loadStorage();
-    try {
-      await st.S.deleteObject(photoRef(st, uid, path));
-    } catch (e) {
-      if (e?.code !== 'storage/object-not-found') throw e;
-    }
+  async function deletePhoto(uid, id) {
+    const fb = await load();
+    await fb.F.deleteDoc(photoDocRef(fb, uid, id));
   }
 
   const MESSAGES = {
@@ -167,11 +161,7 @@
     'auth/requires-recent-login': 'Please sign in again first.',
     'permission-denied': 'Your account isn\'t allowed to save here. Sign out and back in.',
     'unavailable': 'No internet connection.',
-    'storage/unauthorized': 'Photo cloud storage isn\'t allowed yet. Check Storage rules in Firebase.',
-    'storage/unauthenticated': 'Please sign in again to sync photos.',
-    'storage/quota-exceeded': 'Firebase photo storage limit reached.',
-    'storage/retry-limit-exceeded': 'Photo sync timed out. Try again on Wi-Fi.',
-    'storage/canceled': 'Photo upload cancelled.',
+    'resource-exhausted': 'Cloud quota reached for today. Photos remain saved on this phone.',
   };
   // The person closed the Google window themselves: nothing to report.
   const cancelled = (e) => ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e?.code);

@@ -149,7 +149,8 @@
   }
 
   // Draws an image file/blob onto a resized canvas and exports a compressed JPEG.
-  async function compressFile(file, maxSide = 1080, quality = 0.78) {
+  // Sized to look sharp on phones while staying well below Firestore's 1 MiB document limit.
+  async function compressFile(file, maxSide = 900, quality = 0.72) {
     const url = URL.createObjectURL(file);
     try {
       const img = await new Promise((resolve, reject) => {
@@ -167,6 +168,28 @@
     } finally {
       URL.revokeObjectURL(url);
     }
+  }
+
+  // ---------- Base64 helpers (for free Firestore Spark photo sync) ----------
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(reader.error || new Error('Couldn\'t encode image'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function base64ToBlob(b64, type = 'image/jpeg') {
+    const raw = b64.includes(',') ? b64.slice(b64.indexOf(',') + 1) : b64;
+    const bin = atob(raw);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type });
   }
 
   // ---------- Live camera ----------
@@ -199,7 +222,7 @@
     stream = null;
   }
 
-  async function captureFrame(video, mirror = false, maxSide = 1080, quality = 0.78) {
+  async function captureFrame(video, mirror = false, maxSide = 900, quality = 0.72) {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     if (!vw || !vh) throw new Error('Camera isn\'t ready yet.');
@@ -220,6 +243,6 @@
     ANGLES, angleInfo, blobKey,
     putLocal, getLocal, delLocal, clearProfile,
     cacheUrl, revokeUrl, getCachedUrl,
-    compressFile, cameraSupported, startCamera, stopCamera, captureFrame,
+    compressFile, blobToBase64, base64ToBlob, cameraSupported, startCamera, stopCamera, captureFrame,
   };
 })(window);

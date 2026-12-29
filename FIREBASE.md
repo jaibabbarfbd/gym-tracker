@@ -43,12 +43,11 @@ offers *I already have an account: sign in*.
   would need a native sign-in plugin. Email sign-in works everywhere.
 - People can delete their account (and its backup) in the app, as Google Play requires.
 
-## Progress photos (Firebase Storage)
+## Progress photos (free Spark plan — no Storage or billing needed)
 
-Photos always save **on-device first** (compressed JPEG in IndexedDB), so taking and comparing photos works offline and even without signing in. To also sync them across phones with Firebase Storage:
+Photos always save **on-device first** (compressed JPEG in IndexedDB), so taking and comparing photos works offline and even without signing in. When signed in, photos sync across phones automatically via **Firestore** (`users/{uid}/photos/{id}` as compressed base64 JPEG, well below the 1 MiB document limit).
 
-1. In Firebase Console → **Storage → Get started** (note: newer Firebase projects require the Blaze plan for Cloud Storage; you can set a budget alert).
-2. Open **Storage → Rules**, paste the contents of [`storage.rules`](storage.rules), and click **Publish**.
-   This locks every photo under `users/{uid}/photos/` to that user's account only and caps uploads at 2 MB.
+- **No extra Firebase setup required** — your existing `firestore.rules` already protect `users/{uid}/{document=**}` so each account can read/write only its own photos.
+- **Zero cost / no card required** — stays completely on the free Spark plan (1 GB Firestore storage holds thousands of compressed progress photos).
 
 When you add paid plans later, move the project to the Blaze plan and set a budget alert.
