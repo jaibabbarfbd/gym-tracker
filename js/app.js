@@ -710,8 +710,6 @@
 
       ${trainingCard(p, t, done)}
 
-      ${photosTodayCard(p, t)}
-
       <section class="card">
         <div class="card-head"><h2>Gym membership</h2>${ms.state === 'none' ? '' : `<span class="pill ${ms.state}">${memberBadge}</span>`}</div>
         ${ms.state === 'none'
@@ -1263,28 +1261,6 @@
     const url = GymPhotos.getCachedUrl(p.id, ph.path);
     const label = alt || `${GymPhotos.angleInfo(ph.angle).label} photo from ${L.fmtDate(ph.date)}`;
     return `<img class="${cls}" data-photo-path="${esc(ph.path)}" data-photo-id="${esc(ph.id)}" alt="${esc(label)}" ${url ? `src="${url}"` : 'hidden'} loading="lazy">`;
-  }
-
-  function photosTodayCard(p, t) {
-    const day = L.photosOnDate(p.photos, t);
-    const done = GymPhotos.ANGLES.filter((a) => !!day[a.id]).length;
-    const pills = GymPhotos.ANGLES.map((a) => {
-      const ok = !!day[a.id];
-      return `<button class="photo-slot ${ok ? 'done' : ''}" data-action="photo-open-cam" data-angle="${a.id}" data-guided="0">
-        <span>${ok ? '✓' : '○'}</span><b>${a.label}</b>
-      </button>`;
-    }).join('');
-    return `<section class="card">
-      <div class="card-head">
-        <h2>Progress photos</h2>
-        <button class="link" data-action="photo-goto">Compare →</button>
-      </div>
-      <div class="photo-today-row">${pills}</div>
-      <p class="muted small">${done === 3 ? 'All 3 angles logged today ✓' : `${done} of 3 angles logged today. Same lighting & distance makes comparisons clear.`}</p>
-      <button class="btn ${done === 3 ? '' : 'primary '}block" data-action="photo-open-cam" data-guided="1">
-        📷 ${done === 3 ? 'Retake today\'s photos' : done ? 'Finish today\'s photos' : 'Take today\'s photos'}
-      </button>
-    </section>`;
   }
 
   function photosView(p, t) {
