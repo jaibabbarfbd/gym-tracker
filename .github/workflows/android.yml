@@ -6,8 +6,14 @@
 name: Android app
 
 on:
-  push:
+  # Auto-deploys paused for now (preparing Play Store launch). Uncomment to resume:
+  # push:
   workflow_dispatch:
+    inputs:
+      build_aab:
+        description: 'Also build signed .aab bundle for Google Play Store'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -78,6 +84,25 @@ jobs:
           fi
           cp app/build/outputs/apk/release/app-release.apk ../gym-tracker.apk
           ls -l ../gym-tracker.apk
+
+      - name: Build Play Store App Bundle (.aab)
+        if: inputs.build_aab == true && env.HAS_KEY == 'true'
+        working-directory: android
+        run: |
+          if ! ./gradlew bundleRelease -PversionCode=${{ github.run_number }} --no-daemon --stacktrace > bundle.log 2>&1; then
+            tail -n 150 bundle.log
+            exit 1
+          fi
+          cp app/build/outputs/bundle/release/app-release.aab ../gym-tracker.aab
+          ls -l ../gym-tracker.aab
+
+      - name: Upload Play Store bundle (.aab)
+        if: inputs.build_aab == true && env.HAS_KEY == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: play-store-aab
+          path: gym-tracker.aab
+          retention-days: 14
 
       - name: Publish the APK (latest release)
         if: env.HAS_KEY == 'true'
