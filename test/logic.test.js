@@ -124,6 +124,59 @@ test('warmup sets are excluded from overload targets, PRs, volume and history he
   assert.deepEqual(L.liftSeries([mixed, warmupOnly], 'bench', 'wr'), [{ x: '2026-12-01', y: L.e1rm(60, 12) }]);
 });
 
+test('warmupRamp builds progressive warm-up sets below the working weight', () => {
+  assert.deepEqual(L.warmupRamp(80, 20, 2.5), [
+    { w: 20, r: 10 },
+    { w: 40, r: 8 },
+    { w: 55, r: 5 },
+    { w: 67.5, r: 2 },
+  ]);
+  assert.deepEqual(L.warmupRamp(20, 20, 2.5), [{ w: 10, r: 10 }]);
+  assert.deepEqual(L.warmupRamp(0, 20, 2.5), []);
+});
+
+test('calcPlates splits weight evenly per side and reports remainder if unachievable', () => {
+  assert.deepEqual(L.calcPlates(100, 20), { barW: 20, perSide: [25, 15], achieved: 100, remainder: 0 });
+  assert.deepEqual(L.calcPlates(62.5, 20), { barW: 20, perSide: [20, 1.25], achieved: 62.5, remainder: 0 });
+  assert.deepEqual(L.calcPlates(61, 20, [20, 10, 5]), { barW: 20, perSide: [20], achieved: 60, remainder: 1 });
+  assert.deepEqual(L.calcPlates(20, 20), { barW: 20, perSide: [], achieved: 20, remainder: 0 });
+});
+
+test('muscleSets counts only working sets over the last 7 days', () => {
+  const groups = { bench: 'Chest', row: 'Back' };
+  const workouts = [
+    { exId: 'bench', date: '2026-12-30', sets: [{ w: 20, r: 10, warmup: true }, { w: 60, r: 10 }, { w: 60, r: 9 }] },
+    { exId: 'row', date: '2026-12-26', sets: [{ w: 50, r: 10 }, { w: 50, r: 10 }, { w: 50, r: 10 }] },
+    { exId: 'bench', date: '2026-12-20', sets: [{ w: 60, r: 10 }] }, // outside 7 days
+  ];
+  assert.deepEqual(L.muscleSets(workouts, (id) => groups[id], '2026-12-30', 7), [
+    { group: 'Back', sets: 3 },
+    { group: 'Chest', sets: 2 },
+  ]);
+});
+
+test('deloadHint flags 3 stalled sessions with RIR 0 grinding, and grinder on latest RIR 0', () => {
+  const stalled = [
+    { exId: 'bench', date: '2026-12-01', ts: 1, sets: [{ w: 80, r: 8, rir: 0 }] },
+    { exId: 'bench', date: '2026-12-05', ts: 2, sets: [{ w: 80, r: 8, rir: 1 }] },
+    { exId: 'bench', date: '2026-12-09', ts: 3, sets: [{ w: 80, r: 7, rir: 0 }] },
+  ];
+  assert.equal(L.deloadHint(stalled, 'bench', '2026-12-12').kind, 'deload');
+  assert.equal(L.deloadHint([stalled[2]], 'bench', '2026-12-12').kind, 'grinder');
+  assert.equal(L.deloadHint([stalled[1]], 'bench', '2026-12-12'), null);
+});
+
+test('sessionSummary counts working sets, warm-ups, volume and PRs', () => {
+  const old = [{ id: 'a', exId: 'bench', date: '2026-12-01', ts: 1, sets: [{ w: 60, r: 8 }] }];
+  const cur = [{ id: 'b', exId: 'bench', date: '2026-12-10', ts: 100000, sets: [{ w: 20, r: 10, warmup: true }, { w: 65, r: 8 }] }];
+  const s = L.sessionSummary(cur, () => ({ name: 'Bench', fields: 'wr' }), [...old, ...cur]);
+  assert.equal(s.exercises, 1);
+  assert.equal(s.workingSets, 1);
+  assert.equal(s.warmupSets, 1);
+  assert.equal(s.volume, 520);
+  assert.equal(s.prs.length, 1);
+});
+
 test('bmr uses Mifflin-St Jeor', () => {
   assert.equal(L.bmr(me80), 10 * 80 + 6.25 * 178 - 5 * 25 + 5); // 1792.5
   assert.equal(L.bmr({ ...me80, sex: 'f' }), 1792.5 - 166);

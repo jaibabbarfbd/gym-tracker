@@ -71,6 +71,30 @@ test('offFood uses the English name when the local one is missing', () => {
   assert.equal(f.source, 'Open Food Facts');
 });
 
+test('usdaFood and offFood extract optional carbs and fat when present', () => {
+  const u = L.usdaFood({
+    description: 'Oats', servingSize: 100, servingSizeUnit: 'g',
+    foodNutrients: [
+      { nutrientId: 1008, value: 389 },
+      { nutrientId: 1003, value: 16.9 },
+      { nutrientId: 1005, value: 66.3 },
+      { nutrientId: 1004, value: 6.9 },
+    ],
+  });
+  assert.equal(u.carbs, 66.3);
+  assert.equal(u.fat, 6.9);
+
+  const o = L.offFood({
+    product_name: 'Bar',
+    nutriments: { 'energy-kcal_100g': 400, proteins_100g: 20, carbohydrates_100g: 45, fat_100g: 12 },
+  });
+  assert.equal(o.carbs, 45);
+  assert.equal(o.fat, 12);
+  assert.deepEqual(L.dayTotals([{ date: '2026-12-30', cal: 400, protein: 20, carbs: 45, fat: 12 }], '2026-12-30'), {
+    cal: 400, protein: 20, carbs: 45, fat: 12,
+  });
+});
+
 test('pieceInfo reads countable servings, with the weight of one piece', () => {
   assert.deepEqual(L.pieceInfo('3 biscuits (34 g)'), { count: 3, one: 'biscuit', many: 'biscuits', size: 11.33, unit: 'g' });
   assert.deepEqual(L.pieceInfo('1 bar (50 g)'), { count: 1, one: 'bar', many: 'bars', size: 50, unit: 'g' });

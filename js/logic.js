@@ -88,16 +88,24 @@
   function dayTotals(meals, date) {
     return meals
       .filter((m) => m.date === date)
-      .reduce((t, m) => ({ cal: t.cal + (+m.cal || 0), protein: round2(t.protein + (+m.protein || 0)) }), { cal: 0, protein: 0 });
+      .reduce((t, m) => ({
+        cal: t.cal + (+m.cal || 0),
+        protein: round2(t.protein + (+m.protein || 0)),
+        carbs: round2(t.carbs + (+m.carbs || 0)),
+        fat: round2(t.fat + (+m.fat || 0)),
+      }), { cal: 0, protein: 0, carbs: 0, fat: 0 });
   }
 
-  // Most-logged foods first, carrying the most recently entered calories/protein.
+  // Most-logged foods first, carrying the most recently entered calories/protein (and macros when present).
   function savedFoods(meals, limit = 12) {
     const map = new Map();
     for (const m of meals) {
       const key = m.name.trim().toLowerCase();
       const count = (map.get(key)?.count || 0) + 1;
-      map.set(key, { name: m.name.trim(), cal: m.cal, protein: m.protein, count });
+      const item = { name: m.name.trim(), cal: m.cal, protein: m.protein, count };
+      if (m.carbs != null) item.carbs = m.carbs;
+      if (m.fat != null) item.fat = m.fat;
+      map.set(key, item);
     }
     return [...map.values()].sort((a, b) => b.count - a.count).slice(0, limit);
   }
@@ -121,8 +129,10 @@
       if (kj != null) cal = kj / 4.184;
     }
     const protein = val('proteins');
+    const carbs = val('carbohydrates');
+    const fat = val('fat');
     const ok = (v) => v != null && isFinite(v) && v >= 0;
-    return {
+    const out = {
       name,
       brand: (prod.brands || '').split(',')[0].trim().slice(0, 40),
       serving: grams ? String(prod.serving_size).trim().slice(0, 30) : /\bml\b/i.test(prod.quantity || '') ? '100 ml' : '100 g',
@@ -131,6 +141,9 @@
       code: String(prod.code || ''),
       source: 'Open Food Facts',
     };
+    if (ok(carbs)) out.carbs = round2(carbs);
+    if (ok(fat)) out.fat = round2(fat);
+    return out;
   }
 
   // Things a serving can be counted in: [one, many].
@@ -174,10 +187,12 @@
     const scale = (v) => (v == null ? null : (v * (size || 100)) / 100);
     const cal = scale(per100(1008, 2047, 2048));
     const protein = scale(per100(1003));
+    const carbs = scale(per100(1005));
+    const fat = scale(per100(1004));
     const ok = (v) => v != null && isFinite(v) && v >= 0;
     const house = String(item.householdServingFullText || '').trim();
     const amount = `${round2(size)} ${liquid ? 'ml' : 'g'}`;
-    return {
+    const out = {
       name,
       brand: tidyCaps(item.brandName || item.brandOwner || '').trim().slice(0, 40),
       serving: (size ? (house && !/\d\s*(g|ml)\b/i.test(house) ? `${house} (${amount})` : house || amount) : liquid ? '100 ml' : '100 g').slice(0, 30),
@@ -186,6 +201,9 @@
       code: String(item.gtinUpc || ''),
       source: 'USDA',
     };
+    if (ok(carbs)) out.carbs = round2(carbs);
+    if (ok(fat)) out.fat = round2(fat);
+    return out;
   }
 
   // An official ICMR-NIN IFCT 2017 row ([name, group, kcalPer100g, proteinPer100g, regionalNames]).
@@ -421,6 +439,124 @@
     const a = same ? set.r : e1rm(set.w, set.r) || set.r;
     const b = same ? target.r : e1rm(target.w, target.r) || target.r;
     return a > b ? 'beat' : a === b ? 'hit' : 'miss';
+  }
+
+  // Suggested progressive warm-up ramp strictly below `targetW`, rounded to `step`.
+  function warmupRamp(targetW, barW = 20, step = 2.5) {
+    const t = +targetW || 0;
+    if (t <= 0) return [];
+    const inc = step > 0 ? step : 2.5;
+    const snap = (v) => round2(Math.floor(v / inc + 1e-9) * inc);
+    const out = [];
+    const push = (w, r) => {
+      if (w < 0 || w >= t) return;
+      if (out.some((x) => x.w === w)) return;
+      out.push({ w: round2(w), r });
+    };
+    if (t <= barW * 1.1) {
+      push(Math.max(0, snap(t * 0.5)), 10);
+      return out;
+    }
+    if (barW > 0 && t >= barW * 1.5) push(barW, 10);
+    push(Math.max(barW, snap(t * 0.5)), 8);
+    push(Math.max(barW, snap(t * 0.7)), 5);
+    if (t >= barW * 2.5) push(Math.max(barW, snap(t * 0.85)), 2);
+    return out;
+  }
+
+  // Greedy plate calculation per side for a barbell lift.
+  const DEFAULT_PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+  function calcPlates(targetW, barW = 20, plates = DEFAULT_PLATES) {
+    const bar = Math.max(0, +barW || 0);
+    const target = Math.max(0, +targetW || 0);
+    if (target <= bar) return { barW: bar, perSide: [], achieved: bar, remainder: round2(Math.max(0, bar - target)) };
+    let rem = (target - bar) / 2;
+    const sorted = [...new Set(plates.map(Number).filter((x) => isFinite(x) && x > 0))].sort((a, b) => b - a);
+    const perSide = [];
+    for (const plate of sorted) {
+      while (rem + 1e-6 >= plate) {
+        perSide.push(plate);
+        rem -= plate;
+      }
+    }
+    const sideSum = perSide.reduce((s, x) => s + x, 0);
+    const achieved = round2(bar + sideSum * 2);
+    return { barW: bar, perSide, achieved, remainder: round2(Math.max(0, target - achieved)) };
+  }
+
+  // Working sets logged per muscle group over the last `days` days (ending on `today`).
+  function muscleSets(workouts, getGroup, today, days = 7) {
+    const from = addDays(today, -(days - 1));
+    const map = new Map();
+    for (const w of workouts) {
+      if (w.date < from || w.date > today) continue;
+      const count = workingSets(w.sets).length;
+      if (!count) continue;
+      const g = getGroup(w.exId) || 'Other';
+      map.set(g, (map.get(g) || 0) + count);
+    }
+    return [...map.entries()].map(([group, sets]) => ({ group, sets })).sort((a, b) => b.sets - a.sets || a.group.localeCompare(b.group));
+  }
+
+  // Detects stalled progress combined with RIR 0 grinding to suggest a deload or consolidation.
+  function deloadHint(workouts, exId, date) {
+    const recent = workouts
+      .filter((w) => w.exId === exId && w.date < date && workingSets(w.sets).length)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts)
+      .slice(0, 3);
+    if (!recent.length) return null;
+    const latestWork = workingSets(recent[0].sets);
+    const lastRir0 = latestWork.some((s) => s.rir === 0);
+    if (recent.length >= 3) {
+      const tops = recent.map((w) => Math.max(...workingSets(w.sets).map((s) => e1rm(s.w, s.r) || s.r)));
+      const rir0Sessions = recent.filter((w) => workingSets(w.sets).some((s) => s.rir === 0)).length;
+      if (tops[0] <= tops[1] && tops[1] <= tops[2] && rir0Sessions >= 2) {
+        return { kind: 'deload', sessions: 3, rir0Sessions };
+      }
+    }
+    if (lastRir0) return { kind: 'grinder' };
+    return null;
+  }
+
+  // Summary stats + PRs for one workout day (for the Finish & share card).
+  function sessionSummary(entries, getEx, allWorkouts) {
+    let workCount = 0;
+    let warmCount = 0;
+    let volume = 0;
+    let minTs = Infinity;
+    let maxTs = 0;
+    const prs = [];
+    for (const e of entries) {
+      if (!e.sets?.length) continue;
+      if (e.ts) { minTs = Math.min(minTs, e.ts); maxTs = Math.max(maxTs, e.ts); }
+      const ex = getEx(e.exId);
+      const fields = FIELDS.includes(ex?.fields) ? ex.fields : 'wr';
+      const work = workingSets(e.sets);
+      workCount += work.length;
+      warmCount += e.sets.length - work.length;
+      for (const s of work) if (s.w > 0 && s.r > 0) volume += s.w * s.r;
+      if (!work.length) continue;
+      const before = allWorkouts.filter((w) => w.exId === e.exId && w.date < e.date && workingSets(w.sets).length);
+      if (!before.length) continue;
+      if (fields === 'wr') {
+        const prev = personalBests(before, e.exId).best1rm;
+        const best = work.reduce((m, s) => Math.max(m, e1rm(s.w, s.r)), 0);
+        if (prev && best > prev.v) prs.push({ name: ex.name, detail: `est. 1RM ${fmtW(best)} kg` });
+      } else {
+        const prev = bestTimed(before, e.exId, fields, e.date);
+        const hit = prev && work.find((s) => compareSet(s, prev.set, fields) === 'beat');
+        if (hit) prs.push({ name: ex.name, detail: fields === 't' ? fmtDur(hit.t) : `${fmtDur(hit.t)}` });
+      }
+    }
+    const span = maxTs > minTs ? Math.round((maxTs - minTs) / 1000) : 0;
+    return {
+      exercises: entries.filter((e) => e.sets?.length).length,
+      workingSets: workCount,
+      warmupSets: warmCount,
+      volume: Math.round(volume),
+      durationSecs: span,
+      prs,
+    };
   }
 
   // ---------- Progress series (for charts) ----------
@@ -990,6 +1126,7 @@
     ymd, parseYmd, addDays, addMonths, daysBetween, hmToMin, atTime, fmtDate, relDay, fmtClock, fmt12, fmtW, fmtL, fmtDur, parseDur, round2,
     dayTotals, savedFoods, offFood, usdaFood, ifctFood, pieceInfo, barcodeValid, upcEtoA, gtin14, barcodeVariants,
     exerciseCfg, isForTime, isWarmup, workingSets, lastSession, overloadTargets, nextWeight, tutSecs, compareTut, isDumbbell, dumbbellWeights, bestSet, bestTimed, repsAtWeight, e1rm, personalBests, compareSet,
+    DEFAULT_PLATES, warmupRamp, calcPlates, muscleSets, deloadHint, sessionSummary,
     parseHeartRate, stepsTotal, nativeReminders,
     waterReminder, suppSlots, findTaken, membershipStatus, buildICS,
     sha256Hex, makePassword, checkPassword,

@@ -42,6 +42,10 @@
       supps: [],
       suppLog: [],
       exCfg: {},
+      exNotes: {}, // exId → pinned form cue / machine setting
+      barbell: { bar: 20, plates: [25, 20, 15, 10, 5, 2.5, 1.25] }, // plate calculator config
+      macros: { on: false, carbs: 250, fat: 70 }, // optional carbs & fats tracking
+      mealCombos: [], // { id, name, cal, protein, carbs?, fat?, type } saved meal combos
       dumbbells: [], // kg weights the user said their gym has (logged ones are known anyway)
       dbGaps: {}, // from kg → next kg: jumps the user confirmed have no dumbbell in between
       customEx: [],
@@ -62,6 +66,10 @@
       pub: { ...d.pub, ...p.pub },
       restTimer: { ...d.restTimer, ...p.restTimer },
       tut: { ...d.tut, ...p.tut },
+      barbell: { ...d.barbell, ...p.barbell },
+      macros: { ...d.macros, ...p.macros },
+      exNotes: { ...d.exNotes, ...p.exNotes },
+      mealCombos: Array.isArray(p.mealCombos) ? p.mealCombos : [],
     };
     // Phones linked with the old one-way sync code become friends: the leader keeps
     // their code as a friend code, the follower gets the leader as a friend.
@@ -712,6 +720,7 @@
         <div class="card-head"><h2>Nutrition${goalPill(p)}</h2><button class="link" data-action="tab" data-tab="diet">Log meal →</button></div>
         ${macroBar('Calories', tot.cal, p.goals.cal, 'kcal', 'cal', p.goalPlan?.goal)}
         ${macroBar('Protein', tot.protein, p.goals.protein, 'g', 'protein')}
+        ${p.macros.on ? `${macroBar('Carbs', tot.carbs, p.macros.carbs, 'g', 'carbs')}${macroBar('Fat', tot.fat, p.macros.fat, 'g', 'fat')}` : ''}
       </section>
 
       ${waterCard(p, t)}
@@ -735,19 +744,29 @@
 
   function dietView(p) {
     const d = ui.date;
+    const yest = L.addDays(d, -1);
+    const yestMeals = p.meals.filter((m) => m.date === yest);
     const tot = L.dayTotals(p.meals, d);
     const meals = p.meals.filter((m) => m.date === d);
     const type = ui.mealType || defaultMealType();
     ui.foods = L.savedFoods(p.meals);
+    const macroText = (m) => {
+      if (!p.macros.on || (m.carbs == null && m.fat == null)) return '';
+      const parts = [];
+      if (m.carbs != null) parts.push(`C ${L.round2(m.carbs)}g`);
+      if (m.fat != null) parts.push(`F ${L.round2(m.fat)}g`);
+      return parts.length ? ` · ${parts.join(' ')}` : '';
+    };
 
     const groups = MEAL_TYPES.filter((t) => meals.some((m) => m.type === t)).map((t) => {
       const items = meals.filter((m) => m.type === t);
       const sub = L.dayTotals(items, d);
       return `<div class="meal-group">
-        <div class="meal-group-head"><b>${t}</b><span class="muted small">${sub.cal} kcal · ${sub.protein} g</span></div>
+        <div class="meal-group-head"><b>${t}</b><span class="muted small">${sub.cal} kcal · ${sub.protein} g${p.macros.on && (sub.carbs || sub.fat) ? ` · C ${sub.carbs}g F ${sub.fat}g` : ''}</span></div>
         <ul class="list">${items.map((m) => `<li>
           <span class="grow">${esc(m.name)}</span>
-          <span class="muted small nowrap">${m.cal} kcal · ${m.protein} g</span>
+          <span class="muted small nowrap">${m.cal} kcal · ${m.protein} g${macroText(m)}</span>
+          <button class="icon-btn small" data-action="combo-save" data-id="${m.id}" title="Save as combo" aria-label="Save ${esc(m.name)} as combo">☆</button>
           <button class="icon-btn small" data-action="del-meal" data-id="${m.id}" aria-label="Delete ${esc(m.name)}">✕</button>
         </li>`).join('')}</ul>
       </div>`;
@@ -758,6 +777,7 @@
       <section class="card">
         ${macroBar('Calories', tot.cal, p.goals.cal, 'kcal', 'cal', p.goalPlan?.goal)}
         ${macroBar('Protein', tot.protein, p.goals.protein, 'g', 'protein')}
+        ${p.macros.on ? `${macroBar('Carbs', tot.carbs, p.macros.carbs, 'g', 'carbs')}${macroBar('Fat', tot.fat, p.macros.fat, 'g', 'fat')}` : ''}
       </section>
 
       <section class="card">
@@ -766,6 +786,9 @@
           <button class="btn primary grow" data-action="open-foods">🔍 Search foods & brands</button>
           <button class="btn" data-action="food-scan">📷 Scan</button>
         </div>
+        ${yestMeals.length ? `<button class="btn small block copy-yest-btn" data-action="copy-yesterday">↺ Copy yesterday's meals (${plural(yestMeals.length, 'item')})</button>` : ''}
+        ${p.mealCombos.length ? `<div class="sub muted small">Saved combos</div>
+          <div class="chips scroll">${p.mealCombos.map((c) => `<span class="chip-wrap"><button class="chip" data-action="combo-add" data-id="${esc(c.id)}">⭐ ${esc(c.name)} <span class="muted">${c.cal} kcal · ${c.protein} g</span></button><button class="chip-x" data-action="combo-del" data-id="${esc(c.id)}" aria-label="Remove combo ${esc(c.name)}">✕</button></span>`).join('')}</div>` : ''}
         ${ui.foods.length ? `<div class="sub muted small">Quick add: tap to log again</div>
           <div class="chips scroll">${ui.foods.map((f, i) => `<button class="chip" data-action="quick-food" data-i="${i}">${esc(f.name)} <span class="muted">${f.cal} kcal · ${f.protein} g</span></button>`).join('')}</div>` : ''}
         <div class="sub muted small">Or type it in</div>
@@ -774,8 +797,12 @@
           <label>Food<input name="name" autocomplete="off" list="foods-dl" required maxlength="60" placeholder="e.g. 4 eggs + 2 rotis" enterkeyhint="next"></label>
           <div class="grid2">
             <label>Calories<input name="cal" type="number" inputmode="numeric" min="0" max="10000" step="1" required enterkeyhint="next"></label>
-            <label>Protein (g)<input name="protein" type="number" inputmode="decimal" min="0" max="1000" step="0.1" required enterkeyhint="done"></label>
+            <label>Protein (g)<input name="protein" type="number" inputmode="decimal" min="0" max="1000" step="0.1" required enterkeyhint="${p.macros.on ? 'next' : 'done'}"></label>
           </div>
+          ${p.macros.on ? `<div class="grid2">
+            <label>Carbs (g, optional)<input name="carbs" type="number" inputmode="decimal" min="0" max="1000" step="0.1" enterkeyhint="next"></label>
+            <label>Fat (g, optional)<input name="fat" type="number" inputmode="decimal" min="0" max="1000" step="0.1" enterkeyhint="done"></label>
+          </div>` : ''}
           <button class="btn">Add to ${d === today() ? 'today' : L.fmtDate(d)}</button>
         </form>
         <datalist id="foods-dl">${ui.foods.map((f) => `<option value="${esc(f.name)}">`).join('')}</datalist>
@@ -842,7 +869,21 @@
     ui.setTick = null;
   }
 
-  function exerciseCard(p, entry) {
+  function supersetTags(entries) {
+    const map = {};
+    const groups = {};
+    for (const e of entries) {
+      if (!e.superset) continue;
+      (groups[e.superset] ||= []).push(e.id);
+    }
+    for (const [k, ids] of Object.entries(groups)) {
+      if (ids.length < 2) continue;
+      ids.forEach((id, i) => { map[id] = `${k}${i + 1}`; });
+    }
+    return { map, groups };
+  }
+
+  function exerciseCard(p, entry, dayEntries = []) {
     const ex = exById(p, entry.exId);
     const cfg = L.exerciseCfg(ex, p.exCfg[ex.id]);
     const f = cfg.fields;
@@ -852,6 +893,10 @@
     const targets = L.overloadTargets(last, cfg, gym);
     const tutOn = lift && p.tut.on;
     const tutText = (s) => (tutOn && s.tut != null ? ` · ⏱ ${s.tut}s` : '');
+    const { map: ssMap } = supersetTags(dayEntries);
+    const ssTag = ssMap[entry.id] ? `<span class="badge ss">${esc(ssMap[entry.id])}</span> ` : '';
+    const pinnedNote = p.exNotes?.[ex.id] || '';
+    const hintObj = lift ? L.deloadHint(p.workouts, ex.id, entry.date) : null;
 
     const workSets = L.workingSets(entry.sets);
     const warmCount = entry.sets.length - workSets.length;
@@ -863,9 +908,9 @@
       const summary = entry.sets.length
         ? `${setCountText(entry.sets)}${workSets.length ? ` · best ${setText(topSet(entry.sets, ex), ex)}` : ''}${tutTotal ? ` · ⏱ ${L.fmtDur(tutTotal)} under tension` : ''}`
         : 'No sets yet';
-      return `<section class="card ex-card" id="ex-${esc(entry.exId)}">
+      return `<section class="card ex-card${ssTag ? ' in-ss' : ''}" id="ex-${esc(entry.exId)}">
         <button class="ex-head" data-action="toggle-ex" data-ex="${esc(entry.exId)}">
-          <div><h3>${esc(ex.name)}</h3><div class="muted small">${summary}</div></div><span class="chev">▾</span>
+          <div><h3>${ssTag}${esc(ex.name)}</h3><div class="muted small">${summary}</div></div><span class="chev">▾</span>
         </button>
       </section>`;
     }
@@ -906,6 +951,12 @@
           </div>`;
     }
 
+    const rirHintBanner = hintObj?.kind === 'deload'
+      ? `<div class="banner warn rir-banner"><span>😮‍💨 Stalled 3 sessions with RIR 0 grinding. Consider a light deload (~70–80% weight for 1 session).</span></div>`
+      : hintObj?.kind === 'grinder'
+        ? `<p class="muted small rir-tip">⚡ Last session hit RIR 0 (failure). Keep form crisp before jumping weight.</p>`
+        : '';
+
     const reference = last
       ? `<div class="ref">
           <div class="ref-label">Last time · ${L.fmtDate(last.date)} <span class="muted">(${L.relDay(last.date, entry.date)})</span></div>
@@ -924,7 +975,9 @@
     const sets = entry.sets.map((s, i) => {
       if (s.warmup) {
         warmIdx++;
-        return `<li class="is-warmup"><span class="set-no warmup">W</span><b class="grow">${setText(s, ex)}${tutText(s)}</b><span class="badge warmup">Warm-up</span>
+        return `<li class="is-warmup"><span class="set-no warmup">W</span>
+          <button type="button" class="set-edit-btn grow" data-action="edit-set" data-id="${entry.id}" data-i="${i}" aria-label="Edit warm-up set ${warmIdx}"><b>${setText(s, ex)}${tutText(s)}</b></button>
+          <span class="badge warmup">Warm-up</span>
           <button class="icon-btn small" data-action="del-set" data-id="${entry.id}" data-i="${i}" aria-label="Delete warm-up set ${warmIdx}">✕</button></li>`;
       }
       const wi = workIdx++;
@@ -933,7 +986,9 @@
       const ct = tutOn ? L.compareTut(s, targets[wi]) : null;
       const tutBadge = ct ? `<span class="badge ${ct}" title="Time under tension vs last time">⏱ ${{ beat: '▲', hit: '✓', miss: '▼' }[ct]}</span>` : '';
       const rirBadge = s.rir != null ? `<span class="badge rir" title="Reps in reserve">${rirText(s)}</span>` : '';
-      return `<li><span class="set-no">${wi + 1}</span><b class="grow">${setText(s, ex)}${tutText(s)}</b>${rirBadge}${badge}${tutBadge}
+      return `<li><span class="set-no">${wi + 1}</span>
+        <button type="button" class="set-edit-btn grow" data-action="edit-set" data-id="${entry.id}" data-i="${i}" aria-label="Edit set ${wi + 1}"><b>${setText(s, ex)}${tutText(s)}</b></button>
+        ${rirBadge}${badge}${tutBadge}
         <button class="icon-btn small" data-action="del-set" data-id="${entry.id}" data-i="${i}" aria-label="Delete set ${wi + 1}">✕</button></li>`;
     }).join('');
 
@@ -951,15 +1006,21 @@
       </div>
     </div>` : '';
     const logLabel = isWarm ? `Log warm-up W${warmCount + 1}` : `Log set ${workSets.length + 1}`;
+    const toolsRow = lift ? `<div class="ex-tools">
+      <button type="button" class="btn small grow" data-action="warmup-open" data-id="${id}">🔥 Warm-up ramp</button>
+      <button type="button" class="btn small grow" data-action="plates-open" data-id="${id}">🏋️ Plates</button>
+    </div>` : '';
 
-    return `<section class="card ex-card open" id="ex-${esc(entry.exId)}">
+    return `<section class="card ex-card open${ssTag ? ' in-ss' : ''}" id="ex-${esc(entry.exId)}">
       <button class="ex-head" data-action="toggle-ex" data-ex="${esc(entry.exId)}">
-        <div><h3>${esc(ex.name)}</h3><div class="muted small">${esc(ex.group)} · ${subtitle}</div></div>
+        <div><h3>${ssTag}${esc(ex.name)}</h3><div class="muted small">${esc(ex.group)} · ${subtitle}</div></div>
         <span class="chev">▴</span>
       </button>
       ${ex.note ? `<p class="muted small ex-note">${esc(ex.note)}</p>` : ''}
+      ${pinnedNote ? `<button type="button" class="pinned-note" data-action="ex-note" data-ex="${esc(ex.id)}">📝 ${esc(pinnedNote)}</button>` : ''}
+      ${rirHintBanner}
       ${reference}
-      ${sets ? `<ol class="set-list">${sets}</ol>` : ''}
+      ${sets ? `<ol class="set-list">${sets}</ol><div class="muted small set-edit-hint">Tap a logged set to edit it</div>` : ''}
       <form class="set-form" data-form="set" data-id="${id}" autocomplete="off">
         ${inputs.join('')}
         <input type="hidden" name="warmup" id="warmup-${id}" value="${isWarm ? '1' : '0'}">
@@ -972,9 +1033,12 @@
         ${tutOn ? `<button type="button" class="btn tut-btn${ui.setRun?.id === id && !ui.setRun.end ? ' running' : ''}" id="tut-${id}" data-action="tut-toggle" data-id="${id}">${tutLabel(id)}</button>` : ''}
         <button class="btn ${isWarm ? 'warmup-log' : 'primary'} log-btn" id="log-btn-${id}" data-work="${workSets.length + 1}" data-warm="${warmCount + 1}">${logLabel}</button>
       </form>
+      ${toolsRow}
       <div class="hint small" id="hint-${id}">${lift ? weightHint(p, entry, next.w) : timedHint(p, entry, ex, f)}</div>
       <div class="ex-actions">
         <button class="link small" data-action="ex-history" data-ex="${esc(ex.id)}">History & PRs</button>
+        <button class="link small" data-action="ex-note" data-ex="${esc(ex.id)}">${pinnedNote ? 'Edit note' : 'Form note'}</button>
+        ${dayEntries.length >= 2 ? `<button class="link small" data-action="superset-open" data-id="${id}">${ssTag ? `Superset ${esc(ssMap[entry.id])}` : 'Superset'}</button>` : ''}
         ${lift ? `<button class="link small" data-action="ex-settings" data-ex="${esc(ex.id)}">Rep range</button>` : ''}
         <button class="link small danger" data-action="del-entry" data-id="${id}">Remove</button>
       </div>
@@ -1008,10 +1072,11 @@
       body = `${usualCard(p, d)}<p class="plan-q">What's the plan ${d === today() ? 'today' : 'for this day'}?</p>
         <button class="btn block plan-start-btn" data-action="open-plans">📋 Or start from a workout plan</button>`;
     } else if (type === 'rest') {
-      body = restCard(p, d) + entries.map((e) => exerciseCard(p, e)).join('');
+      body = restCard(p, d) + entries.map((e) => exerciseCard(p, e, entries)).join('');
     } else {
+      const anyLogged = entries.some((e) => e.sets.length);
       body = `${type === 'hybrid' ? hybridCard(entries) : ''}
-        ${entries.map((e) => exerciseCard(p, e)).join('')}
+        ${entries.map((e) => exerciseCard(p, e, entries)).join('')}
         ${entries.length ? '' : usualCard(p, d) || `<section class="card empty">
           <div class="empty-icon">${DAY_META[type].icon}</div>
           <h2>No exercises ${d === today() ? 'yet today' : 'on this day'}</h2>
@@ -1023,6 +1088,7 @@
           <button class="btn primary grow" data-action="pick-exercise">+ Add exercise</button>
           <button class="btn" data-action="open-plans">📋 Plans</button>
         </div>
+        ${anyLogged ? `<button class="btn block summary-btn" data-action="workout-summary">🏁 Finish & share workout</button>` : ''}
         ${!entries.length && dayChips.length ? `<div class="sub muted small">Repeat a recent workout</div>
           <div class="chips scroll">${dayChips.map(([date, ids]) => `<button class="chip" data-action="repeat-day" data-date="${date}">${DAY_META[dayType(p, date)]?.icon || ''} <b>${L.fmtDate(date)}</b> <span class="muted">${esc(dayLabel(ids))}</span></button>`).join('')}</div>` : ''}
         ${exChips.length ? `<div class="sub muted small">Recent exercises</div>
@@ -1430,11 +1496,30 @@
       ${gallery}`;
   }
 
+  function muscleVolumeCard(p, t) {
+    const rows = L.muscleSets(p.workouts, (id) => exById(p, id).group, t, 7);
+    if (!rows.length) return '';
+    const max = Math.max(16, ...rows.map((r) => r.sets));
+    return `<section class="card">
+      <div class="card-head"><h2>Weekly sets by muscle</h2><span class="muted small">Last 7 days</span></div>
+      <p class="muted small chart-caption">Working sets only (warm-ups excluded). Most lifters grow best around 6–16 sets per muscle/week.</p>
+      <div class="muscle-bars">${rows.map((r) => {
+      const pct = Math.min(100, Math.round((r.sets / max) * 100));
+      const zone = r.sets < 6 ? 'low' : r.sets <= 16 ? 'ok' : 'high';
+      return `<div class="muscle-row">
+          <span class="muscle-name">${esc(r.group)}</span>
+          <div class="muscle-track"><span class="muscle-fill ${zone}" style="width:${pct}%"></span></div>
+          <span class="muscle-val ${zone}">${r.sets}</span>
+        </div>`;
+    }).join('')}</div>
+    </section>`;
+  }
+
   const PROGRESS_TABS = { body: 'Body', photos: 'Photos', strength: 'Strength', volume: 'Volume', food: 'Nutrition' };
   function progressView(p) {
     const t = today();
     const k = PROGRESS_TABS[ui.progressTab] ? ui.progressTab : 'body';
-    const detail = { body: () => bodyCard(p, t), photos: () => photosView(p, t), strength: () => liftCard(p), volume: () => volumeCard(p, t), food: () => dailyCard(p, t) }[k]();
+    const detail = { body: () => bodyCard(p, t), photos: () => photosView(p, t), strength: () => liftCard(p) + muscleVolumeCard(p, t), volume: () => volumeCard(p, t), food: () => dailyCard(p, t) }[k]();
     return `<h1 class="page-title">Progress</h1>
       ${k === 'photos' ? '' : photosTodayCard(p, t)}
       ${overviewCard(p, t)}
@@ -1555,6 +1640,17 @@
           <button class="btn primary">Save</button>
         </form>
         <p class="muted small">Rule of thumb for lifters: 1.6–2.2 g protein per kg of bodyweight.</p>
+`),
+      setRow('macros', '🥑', 'Carbs & fats tracking', p.macros.on ? `On · ${p.macros.carbs} g C · ${p.macros.fat} g F` : 'Off (calories & protein only)', `
+        <form data-form="macros-cfg" class="stack">
+          <label class="switch"><input type="checkbox" name="on" ${p.macros.on ? 'checked' : ''}><span>Track carbs & fats alongside calories and protein</span></label>
+          <div class="grid2">
+            <label>Carbs goal (g)<input name="carbs" type="number" inputmode="numeric" min="0" max="1000" value="${p.macros.carbs}" required></label>
+            <label>Fat goal (g)<input name="fat" type="number" inputmode="numeric" min="0" max="500" value="${p.macros.fat}" required></label>
+          </div>
+          <button class="btn primary">Save</button>
+        </form>
+        <p class="muted small">Foods from Open Food Facts and USDA automatically fill carbs & fat when available.</p>
 `),
     ])}
 
@@ -2191,6 +2287,180 @@
       </form>`;
   }
 
+  function warmupSheet(p, entry) {
+    const ex = exById(p, entry.exId);
+    const cfg = L.exerciseCfg(ex, p.exCfg[ex.id]);
+    const wEl = $(`#w-${entry.id}`);
+    const last = L.lastSession(p.workouts, ex.id, entry.date);
+    const target = L.overloadTargets(last, cfg, dbGym(p, ex))[0];
+    const workW = L.round2(+(wEl?.value || target?.w || ex.w || 0));
+    const barW = p.barbell?.bar ?? 20;
+    const ramp = L.warmupRamp(workW, barW, cfg.inc || 2.5);
+    if (!ramp.length) {
+      return `<div class="sheet-head"><h2>Warm-up ramp</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+        <p class="muted">Enter a working weight above 0 kg first, then tap Warm-up ramp.</p>`;
+    }
+    return `<div class="sheet-head"><h2>Warm-up ramp</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <p class="muted small">Suggested progressive warm-ups for <b>${esc(ex.name)}</b> at <b>${L.fmtW(workW)} kg</b> (${L.fmtW(barW)} kg bar):</p>
+      <ul class="list">${ramp.map((s, i) => `<li><span class="set-no warmup">W${i + 1}</span><b class="grow">${L.fmtW(s.w)} kg × ${s.r}</b><span class="muted small">${Math.round((s.w / workW) * 100)}%</span></li>`).join('')}</ul>
+      <button class="btn primary block" data-action="warmup-add" data-id="${esc(entry.id)}" data-w="${workW}">Add ${plural(ramp.length, 'warm-up set')}</button>`;
+  }
+
+  function platesSheet(p, targetW, entryId) {
+    const bar = p.barbell?.bar ?? 20;
+    const plates = p.barbell?.plates || L.DEFAULT_PLATES;
+    const res = L.calcPlates(targetW, bar, plates);
+    const visual = res.perSide.length
+      ? `<div class="bar-vis" aria-label="Plates per side">
+          <div class="bar-shaft"></div>
+          <div class="bar-collar"></div>
+          <div class="bar-plates">${res.perSide.map((pl) => {
+      const h = Math.max(24, Math.min(72, 22 + pl * 2));
+      return `<span class="plate-pill p-${String(pl).replace('.', '_')}" style="height:${h}px">${L.fmtW(pl)}</span>`;
+    }).join('')}</div>
+        </div>`
+      : '<p class="muted small center">Empty bar — no plates needed.</p>';
+    return `<div class="sheet-head"><h2>Plate calculator</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <form data-form="plates-cfg" data-id="${esc(entryId || '')}" class="stack">
+        <div class="grid2">
+          <label>Target weight (kg)<input name="target" type="number" inputmode="decimal" step="0.5" min="0" max="500" value="${L.fmtW(targetW || 0)}" required></label>
+          <label>Bar weight (kg)<select name="bar">${[20, 15, 10, 0].map((b) => `<option value="${b}" ${b === bar ? 'selected' : ''}>${b === 0 ? 'No bar (0 kg)' : `${b} kg`}</option>`).join('')}</select></label>
+        </div>
+        <label>Plates available (kg, one side)<input name="plates" autocomplete="off" value="${esc(plates.map(L.fmtW).join(', '))}"></label>
+        <button class="btn small">Calculate & save bar</button>
+      </form>
+      <div class="plates-out">
+        ${visual}
+        <p class="center"><b>Each side:</b> ${res.perSide.length ? res.perSide.map((x) => `${L.fmtW(x)} kg`).join(' + ') : 'empty'}</p>
+        <p class="muted small center">Total: <b>${L.fmtW(res.achieved)} kg</b>${res.remainder ? ` · ${L.fmtW(res.remainder)} kg short with these plates` : ''}</p>
+      </div>`;
+  }
+
+  function editSetSheet(p, entry, i) {
+    const s = entry.sets[i];
+    if (!s) return '';
+    const ex = exById(p, entry.exId);
+    const f = fieldsOf(ex);
+    const lift = f === 'wr';
+    const rirVal = s.rir ?? '';
+    return `<div class="sheet-head"><h2>Edit set</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <p class="muted small">${esc(ex.name)}</p>
+      <form data-form="edit-set" data-id="${esc(entry.id)}" data-i="${i}" class="stack">
+        <label class="switch"><input type="checkbox" name="warmup" ${s.warmup ? 'checked' : ''}><span>Warm-up set (excluded from PRs & volume)</span></label>
+        <div class="grid2">
+          ${f.includes('w') ? `<label>Weight (kg)<input name="w" type="number" inputmode="decimal" step="any" min="0" max="1000" value="${s.w ?? 0}"></label>` : ''}
+          ${f.includes('d') ? `<label>Distance (m)<input name="d" type="number" inputmode="numeric" min="1" max="100000" value="${s.d ?? ''}" required></label>` : ''}
+          ${f.includes('r') ? `<label>${ex.unit === 'cal' ? 'Calories' : 'Reps'}<input name="r" type="number" inputmode="numeric" min="1" max="1000" value="${s.r ?? ''}" required></label>` : ''}
+          ${f.includes('t') ? `<label>Time (m:ss)<input name="t" type="text" inputmode="numeric" value="${s.t ? L.fmtDur(s.t) : ''}" required></label>` : ''}
+        </div>
+        ${lift ? `<label>RIR (main sets, optional)<select name="rir">
+          <option value="" ${rirVal === '' ? 'selected' : ''}>None</option>
+          ${[0, 1, 2, 3, 4].map((v) => `<option value="${v}" ${rirVal === v ? 'selected' : ''}>RIR ${rirLabel(v)}${v === 0 ? ' (failure)' : ''}</option>`).join('')}
+        </select></label>` : ''}
+        <button class="btn primary">Save changes</button>
+        <button type="button" class="link danger small" data-action="del-set-sheet" data-id="${esc(entry.id)}" data-i="${i}">Delete this set</button>
+      </form>`;
+  }
+
+  function exNoteSheet(p, exId) {
+    const ex = exById(p, exId);
+    const cur = p.exNotes?.[exId] || '';
+    return `<div class="sheet-head"><h2>Form & machine note</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <p class="muted small">Pinned cue for <b>${esc(ex.name)}</b> — shown every session.</p>
+      <form data-form="ex-note" data-ex="${esc(exId)}" class="stack">
+        <label>Note<textarea name="note" rows="3" maxlength="200" placeholder="e.g. Seat height 4, pin hole 6, pause 1 s at bottom">${esc(cur)}</textarea></label>
+        <button class="btn primary">Save note</button>
+      </form>`;
+  }
+
+  function supersetSheet(p, entry) {
+    const others = p.workouts.filter((w) => w.date === entry.date && w.id !== entry.id).sort((a, b) => a.ts - b.ts);
+    const cur = entry.superset || '';
+    return `<div class="sheet-head"><h2>Superset</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <p class="muted small">Pair <b>${esc(exById(p, entry.exId).name)}</b> with another exercise today. Logging the first exercise jumps to the next and starts rest only after the pair finishes.</p>
+      <ul class="list">${others.map((o) => {
+      const linked = cur && o.superset === cur;
+      return `<li><div class="grow"><b>${esc(exById(p, o.exId).name)}</b>${o.superset ? ` <span class="badge ss">${esc(o.superset)}</span>` : ''}</div>
+          <button class="btn small ${linked ? '' : 'primary'}" data-action="superset-link" data-a="${esc(entry.id)}" data-b="${esc(o.id)}">${linked ? 'Paired ✓' : 'Pair'}</button></li>`;
+    }).join('')}</ul>
+      ${cur ? `<button class="btn block danger" data-action="superset-clear" data-id="${esc(entry.id)}">Remove from superset ${esc(cur)}</button>` : ''}`;
+  }
+
+  function summaryText(p, s, date) {
+    const lines = [
+      `💪 ${p.name}'s Workout · ${L.fmtDate(date)}`,
+      `${plural(s.exercises, 'exercise')} · ${plural(s.workingSets, 'working set')}${s.warmupSets ? ` (+${s.warmupSets} warm-up)` : ''}`,
+    ];
+    if (s.volume > 0) lines.push(`Volume: ${fmtInt(s.volume)} kg`);
+    if (s.durationSecs >= 60) lines.push(`Time span: ${L.fmtDur(s.durationSecs)}`);
+    if (s.prs.length) lines.push(`PRs: ${s.prs.map((x) => `${x.name} (${x.detail})`).join(', ')}`);
+    return lines.join('\n');
+  }
+
+  function summarySheet(p, entries) {
+    const s = L.sessionSummary(entries, (id) => exById(p, id), p.workouts);
+    const tile = (label, value, sub = '') => `<div class="tile"><span class="muted small">${label}</span><b>${value}</b>${sub ? `<span class="muted small">${sub}</span>` : ''}</div>`;
+    return `<div class="sheet-head"><h2>Workout summary</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>
+      <div class="tiles tiles-4">
+        ${tile('Exercises', s.exercises)}
+        ${tile('Working sets', s.workingSets, s.warmupSets ? `+${s.warmupSets} warm-up` : '')}
+        ${tile('Volume', s.volume > 0 ? `${fmtInt(s.volume)} kg` : '–')}
+        ${tile('PRs hit', s.prs.length || '0', s.durationSecs >= 60 ? L.fmtDur(s.durationSecs) : '')}
+      </div>
+      ${s.prs.length ? `<div class="sub muted small">Personal records 🏆</div><ul class="list compact">${s.prs.map((x) => `<li><b class="grow">${esc(x.name)}</b><span class="pill ok">${esc(x.detail)}</span></li>`).join('')}</ul>` : ''}
+      <div class="row summary-actions">
+        <button class="btn primary grow" data-action="summary-png">Save share card (PNG)</button>
+        <button class="btn" data-action="summary-copy">Copy text</button>
+      </div>`;
+  }
+
+  async function renderSummaryPng(p, date) {
+    const entries = p.workouts.filter((w) => w.date === date).sort((a, b) => a.ts - b.ts);
+    const s = L.sessionSummary(entries, (id) => exById(p, id), p.workouts);
+    const c = document.createElement('canvas');
+    c.width = 1080; c.height = 1080;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, 1080, 1080);
+    ctx.fillStyle = '#141416'; ctx.beginPath(); ctx.roundRect(56, 56, 968, 968, 48); ctx.fill();
+    ctx.fillStyle = '#c8f53c'; ctx.font = '800 32px Manrope, sans-serif'; ctx.fillText('GYM TRACKER', 112, 146);
+    ctx.fillStyle = '#ffffff'; ctx.font = '800 68px Manrope, sans-serif'; ctx.fillText(`${p.name}'s Workout`, 112, 240);
+    ctx.fillStyle = '#9aa0a6'; ctx.font = '600 34px Manrope, sans-serif'; ctx.fillText(L.fmtDate(date), 112, 296);
+    const stats = [
+      ['EXERCISES', String(s.exercises)],
+      ['WORKING SETS', String(s.workingSets)],
+      ['VOLUME', s.volume > 0 ? `${fmtInt(s.volume)} kg` : '–'],
+      ['PRs HIT', String(s.prs.length)],
+    ];
+    stats.forEach(([lbl, val], i) => {
+      const x = 112 + (i % 2) * 440;
+      const y = 370 + Math.floor(i / 2) * 200;
+      ctx.fillStyle = '#1e1e22'; ctx.beginPath(); ctx.roundRect(x, y, 412, 168, 28); ctx.fill();
+      ctx.fillStyle = '#9aa0a6'; ctx.font = '700 24px Manrope, sans-serif'; ctx.fillText(lbl, x + 32, y + 54);
+      ctx.fillStyle = i === 3 && s.prs.length ? '#c8f53c' : '#ffffff';
+      ctx.font = '800 58px Manrope, sans-serif'; ctx.fillText(val, x + 32, y + 128);
+    });
+    if (s.prs.length) {
+      ctx.fillStyle = '#c8f53c'; ctx.font = '700 28px Manrope, sans-serif';
+      ctx.fillText(`🏆 ${s.prs.slice(0, 2).map((x) => `${x.name} (${x.detail})`).join(' · ')}`, 112, 845);
+    }
+    ctx.fillStyle = '#6c727a'; ctx.font = '600 26px Manrope, sans-serif';
+    ctx.fillText(s.warmupSets ? `Includes ${plural(s.warmupSets, 'warm-up set')} (excluded from volume)` : 'Consistent reps build real strength.', 112, 938);
+    c.toBlob(async (blob) => {
+      if (!blob) return toast('Could not generate share card.');
+      const fileName = `workout-${date}.png`;
+      if (navigator.canShare && navigator.canShare({ files: [new File([blob], fileName, { type: 'image/png' })] })) {
+        try {
+          await navigator.share({ files: [new File([blob], fileName, { type: 'image/png' })], title: 'Workout Summary' });
+          return;
+        } catch (e) { if (e?.name === 'AbortError') return; }
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = fileName; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('Share card saved');
+    }, 'image/png');
+  }
+
   // The sheet slides up when it opens (CSS) and slides down before it hides. Re-filling an open
   // sheet (e.g. moving through the food screens) swaps its content without animating again.
   let sheetTimer = null;
@@ -2725,14 +2995,31 @@
     const prev = warmup ? null : L.bestTimed(p.workouts, entry.exId, fields, L.addDays(entry.date, 1));
     entry.sets.push(set);
     save();
+    const jumped = !warmup && maybeAdvanceSuperset(p, entry);
     render();
     buzz(warmup ? 15 : 25);
     queuePublish(p); // the streak may change
     if (warmup) return toast('Warm-up set logged');
-    if (p.restTimer.on) startRest(p.restTimer.secs);
+    if (jumped) toast(`↪ Next up: ${esc(jumped)}`);
+    else if (p.restTimer.on) startRest(p.restTimer.secs);
     if (prev && L.compareSet(set, prev.set, fields) === 'beat') {
       toast(`⚡ New best on ${esc(ex.name)}: ${esc(setText(set, ex))}`);
     }
+  }
+
+  // If `entry` is in a superset pair and not the last exercise, jump to the next partner and defer rest.
+  function maybeAdvanceSuperset(p, entry) {
+    if (!entry.superset) return null;
+    const day = p.workouts.filter((w) => w.date === entry.date).sort((a, b) => a.ts - b.ts);
+    const { groups } = supersetTags(day);
+    const ids = groups[entry.superset];
+    if (!ids || ids.length < 2) return null;
+    const pos = ids.indexOf(entry.id);
+    if (pos < 0 || pos === ids.length - 1) return null; // last in pair: start rest as normal
+    const nextEntry = day.find((w) => w.id === ids[pos + 1]);
+    if (!nextEntry) return null;
+    ui.openEx = nextEntry.exId;
+    return exById(p, nextEntry.exId).name;
   }
 
   function deleteProfile(p) {
@@ -3938,12 +4225,15 @@
       const type = $('#food-meal').value;
       if (f.src === 'web') saveProduct(me(), f);
       closeSheet();
-      addMeal({
+      const meal = {
         name: `${foodName(f)} · ${byPiece() ? pieceText(ui.foodQty, ui.foodPieces) : q === 1 ? f.serving : `${q} × ${f.serving}`}`,
         cal: Math.round(f.cal * q),
         protein: L.round2(f.protein * q),
         type,
-      });
+      };
+      if (f.carbs != null) meal.carbs = L.round2(f.carbs * q);
+      if (f.fat != null) meal.fat = L.round2(f.fat * q);
+      addMeal(meal);
     },
     'open-supps'() {
       openSheet(suppSheet(me()));
@@ -4071,6 +4361,148 @@
       save();
       render();
       queuePublish(me()); // the streak may change
+    },
+    'del-set-sheet'(el) {
+      const entry = me().workouts.find((w) => w.id === el.dataset.id);
+      if (!entry) return;
+      entry.sets.splice(+el.dataset.i, 1);
+      save();
+      closeSheet();
+      render();
+      queuePublish(me());
+    },
+    'edit-set'(el) {
+      const p = me();
+      const entry = p.workouts.find((w) => w.id === el.dataset.id);
+      if (!entry) return;
+      openSheet(editSetSheet(p, entry, +el.dataset.i));
+    },
+    'warmup-open'(el) {
+      const p = me();
+      const entry = p.workouts.find((w) => w.id === el.dataset.id);
+      if (!entry) return;
+      openSheet(warmupSheet(p, entry));
+    },
+    'warmup-add'(el) {
+      const p = me();
+      const entry = p.workouts.find((w) => w.id === el.dataset.id);
+      if (!entry) return;
+      const cfg = L.exerciseCfg(exById(p, entry.exId), p.exCfg[entry.exId]);
+      const ramp = L.warmupRamp(+el.dataset.w, p.barbell?.bar ?? 20, cfg.inc || 2.5);
+      const warmSets = ramp.map((s) => ({ w: s.w, r: s.r, warmup: true }));
+      entry.sets = [...warmSets, ...entry.sets];
+      save();
+      closeSheet();
+      render();
+      toast(`Added ${plural(warmSets.length, 'warm-up set')}`);
+    },
+    'plates-open'(el) {
+      const p = me();
+      const entry = p.workouts.find((w) => w.id === el.dataset.id);
+      const raw = $(`#w-${el.dataset.id}`)?.value;
+      const w = raw ? +raw : (entry ? (L.workingSets(entry.sets).slice(-1)[0]?.w || 60) : 60);
+      openSheet(platesSheet(p, w, el.dataset.id));
+    },
+    'ex-note'(el) {
+      openSheet(exNoteSheet(me(), el.dataset.ex));
+    },
+    'superset-open'(el) {
+      const p = me();
+      const entry = p.workouts.find((w) => w.id === el.dataset.id);
+      if (!entry) return;
+      openSheet(supersetSheet(p, entry));
+    },
+    'superset-link'(el) {
+      const p = me();
+      const a = p.workouts.find((w) => w.id === el.dataset.a);
+      const b = p.workouts.find((w) => w.id === el.dataset.b);
+      if (!a || !b) return;
+      const day = p.workouts.filter((w) => w.date === a.date);
+      const used = new Set(day.map((w) => w.superset).filter(Boolean));
+      let tag = a.superset || b.superset;
+      if (!tag) {
+        tag = 'ABCDEFGH'.split('').find((c) => !used.has(c)) || 'S';
+      }
+      a.superset = tag;
+      b.superset = tag;
+      save();
+      openSheet(supersetSheet(p, a));
+      render();
+      toast(`Paired as Superset ${tag}`);
+    },
+    'superset-clear'(el) {
+      const p = me();
+      const a = p.workouts.find((w) => w.id === el.dataset.id);
+      if (!a?.superset) return;
+      const tag = a.superset;
+      delete a.superset;
+      const same = p.workouts.filter((w) => w.date === a.date && w.superset === tag);
+      if (same.length === 1) delete same[0].superset;
+      save();
+      closeSheet();
+      render();
+    },
+    'workout-summary'() {
+      const p = me();
+      const entries = p.workouts.filter((w) => w.date === ui.date).sort((a, b) => a.ts - b.ts);
+      openSheet(summarySheet(p, entries));
+    },
+    async 'summary-copy'() {
+      const p = me();
+      const entries = p.workouts.filter((w) => w.date === ui.date).sort((a, b) => a.ts - b.ts);
+      const text = summaryText(p, L.sessionSummary(entries, (id) => exById(p, id), p.workouts), ui.date);
+      try {
+        if (navigator.share) { await navigator.share({ text }); return; }
+        await navigator.clipboard.writeText(text);
+        toast('Workout summary copied');
+      } catch (e) {
+        if (e?.name !== 'AbortError') toast('Could not copy summary.');
+      }
+    },
+    'summary-png'() {
+      renderSummaryPng(me(), ui.date);
+    },
+    'copy-yesterday'() {
+      const p = me();
+      const yest = L.addDays(ui.date, -1);
+      const items = p.meals.filter((m) => m.date === yest);
+      if (!items.length) return;
+      items.forEach((m, i) => {
+        const copy = { id: uid(), date: ui.date, ts: Date.now() + i, name: m.name, cal: m.cal, protein: m.protein, type: m.type };
+        if (m.carbs != null) copy.carbs = m.carbs;
+        if (m.fat != null) copy.fat = m.fat;
+        p.meals.push(copy);
+      });
+      save();
+      render();
+      toast(`Copied ${plural(items.length, 'item')} from yesterday`);
+    },
+    'combo-save'(el) {
+      const p = me();
+      const m = p.meals.find((x) => x.id === el.dataset.id);
+      if (!m) return;
+      if (p.mealCombos.some((c) => c.name.toLowerCase() === m.name.toLowerCase())) return toast('Already in Saved combos');
+      const combo = { id: uid(), name: m.name, cal: m.cal, protein: m.protein, type: m.type };
+      if (m.carbs != null) combo.carbs = m.carbs;
+      if (m.fat != null) combo.fat = m.fat;
+      p.mealCombos.push(combo);
+      save();
+      render();
+      toast(`⭐ Saved "${esc(m.name)}" to combos`);
+    },
+    'combo-add'(el) {
+      const c = me().mealCombos.find((x) => x.id === el.dataset.id);
+      if (!c) return;
+      const meal = { name: c.name, cal: c.cal, protein: c.protein, type: ui.mealType || c.type || defaultMealType() };
+      if (c.carbs != null) meal.carbs = c.carbs;
+      if (c.fat != null) meal.fat = c.fat;
+      addMeal(meal);
+    },
+    'combo-del'(el) {
+      const p = me();
+      p.mealCombos = p.mealCombos.filter((x) => x.id !== el.dataset.id);
+      save();
+      render();
     },
     'del-entry'(el) {
       const p = me();
@@ -4307,7 +4739,77 @@
       const cal = Math.round(+fd.get('cal'));
       const protein = L.round2(+fd.get('protein'));
       if (!name || !(cal >= 0) || !(protein >= 0)) return;
-      addMeal({ name, cal, protein, type: fd.get('type') });
+      const meal = { name, cal, protein, type: fd.get('type') };
+      const c = fd.get('carbs');
+      const fat = fd.get('fat');
+      if (c !== null && c !== '' && +c >= 0) meal.carbs = L.round2(+c);
+      if (fat !== null && fat !== '' && +fat >= 0) meal.fat = L.round2(+fat);
+      addMeal(meal);
+    },
+    'macros-cfg'(f, fd) {
+      const p = me();
+      p.macros = {
+        on: fd.get('on') === 'on',
+        carbs: Math.max(0, Math.round(+fd.get('carbs') || 0)),
+        fat: Math.max(0, Math.round(+fd.get('fat') || 0)),
+      };
+      save();
+      render();
+      toast(p.macros.on ? 'Carbs & fats tracking enabled' : 'Switched back to calories & protein');
+    },
+    'plates-cfg'(f, fd) {
+      const p = me();
+      const target = Math.max(0, +fd.get('target') || 0);
+      const bar = Math.max(0, +fd.get('bar') || 0);
+      const plates = String(fd.get('plates') || '').split(/[\s,;]+/).map(Number).filter((x) => isFinite(x) && x > 0);
+      p.barbell = { bar, plates: plates.length ? plates : L.DEFAULT_PLATES };
+      save();
+      openSheet(platesSheet(p, target, f.dataset.id));
+    },
+    'ex-note'(f, fd) {
+      const p = me();
+      const note = fd.get('note').trim();
+      if (note) p.exNotes = { ...p.exNotes, [f.dataset.ex]: note };
+      else delete p.exNotes[f.dataset.ex];
+      save();
+      closeSheet();
+      render();
+      toast(note ? 'Form note saved' : 'Form note cleared');
+    },
+    'edit-set'(f, fd) {
+      const p = me();
+      const entry = p.workouts.find((w) => w.id === f.dataset.id);
+      const i = +f.dataset.i;
+      const old = entry?.sets[i];
+      if (!old) return;
+      const ex = exById(p, entry.exId);
+      const fields = fieldsOf(ex);
+      const warmup = fd.get('warmup') === 'on';
+      const next = { ...old };
+      if (fields.includes('w')) next.w = L.round2(Math.max(0, +fd.get('w') || 0));
+      if (fields.includes('d')) next.d = Math.max(1, Math.round(+fd.get('d') || 0));
+      if (fields.includes('r')) next.r = Math.max(1, Math.round(+fd.get('r') || 0));
+      if (fields.includes('t')) {
+        const parsed = L.parseDur(fd.get('t'));
+        if (!parsed) return toast('Enter a time like 4:05.');
+        next.t = parsed;
+      }
+      if (warmup) {
+        next.warmup = true;
+        delete next.rir;
+        delete next.tut;
+      } else {
+        delete next.warmup;
+        const r = fd.get('rir');
+        if (fields === 'wr' && r !== null && r !== '') next.rir = Math.max(0, Math.min(10, Math.round(+r)));
+        else delete next.rir;
+      }
+      entry.sets[i] = next;
+      save();
+      closeSheet();
+      render();
+      queuePublish(p);
+      toast('Set updated');
     },
     set(f, fd) {
       const p = me();
@@ -4337,11 +4839,13 @@
       entry.sets.push(set);
       if (!warmup) ui.setRir[entry.id] = null;
       save();
+      const jumped = !warmup && maybeAdvanceSuperset(p, entry);
       render();
       buzz(warmup ? 15 : 25);
       queuePublish(p); // the streak may change
       if (warmup) return toast('Warm-up set logged');
-      if (p.restTimer.on) startRest(p.restTimer.secs);
+      if (jumped) toast(`↪ Next up: ${esc(jumped)}`);
+      else if (p.restTimer.on) startRest(p.restTimer.secs);
 
       const v = L.e1rm(w, r);
       if (prevBest1rm && v > prevBest1rm.v) toast(`🏆 New PR on ${esc(exById(p, entry.exId).name)}! Est. 1-rep max ${L.fmtW(v)} kg`);

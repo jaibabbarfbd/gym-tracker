@@ -729,6 +729,67 @@ main > .chips.scroll { margin-left: -16px; margin-right: -16px; padding: 0 16px 
   transition: background .16s var(--ease), color .16s var(--ease), border-color .16s var(--ease);
 }
 .rir-chip.active { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
+
+/* Extra macros (Carbs & Fat) */
+.macro.carbs { --m: #5ac8fa; }
+.macro.fat { --m: #ff9f0a; }
+.copy-yest-btn { margin-bottom: 10px; }
+.chip-wrap { display: inline-flex; align-items: center; flex: 0 0 auto; border-radius: 999px; background: var(--fill-2); }
+.chip-wrap .chip { background: none; padding-right: 4px; }
+.chip-x {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 4px;
+  border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 11px;
+}
+
+/* Editable sets, warm-up ramp, plate calculator, form notes, supersets, muscle volume & summary */
+.set-edit-btn {
+  padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.set-edit-btn:active { opacity: .65; }
+.set-edit-hint { margin: 4px 0 -4px; opacity: .75; }
+.ex-tools { display: flex; gap: 8px; margin-top: 10px; }
+.pinned-note {
+  display: block; width: 100%; margin: -2px 0 10px; padding: 9px 12px; border: 0; border-radius: 12px;
+  background: var(--fill-1); color: var(--text-2); font-size: 13px; text-align: left; line-height: 1.35;
+}
+.rir-banner { margin-bottom: 10px; font-size: 13px; }
+.rir-tip { margin: -2px 0 10px; }
+.badge.ss { color: var(--accent-ink); background: var(--accent); padding: 2px 7px; font-size: 11px; vertical-align: middle; }
+.ex-card.in-ss { border-left: 3px solid var(--accent); }
+.summary-btn { margin-top: 10px; }
+.summary-actions { gap: 8px; margin-top: 14px; }
+
+/* Barbell plate visualizer */
+.plates-out { margin-top: 14px; padding: 14px; border-radius: 18px; background: var(--fill-1); }
+.center { text-align: center; }
+.bar-vis { display: flex; align-items: center; justify-content: center; gap: 2px; min-height: 80px; margin-bottom: 10px; }
+.bar-shaft { width: 42px; height: 10px; border-radius: 4px 0 0 4px; background: var(--muted); opacity: .7; }
+.bar-collar { width: 10px; height: 28px; border-radius: 3px; background: var(--text-2); }
+.bar-plates { display: flex; align-items: center; gap: 3px; }
+.plate-pill {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 24px; padding: 0 4px;
+  border-radius: 6px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.plate-pill.p-25 { background: #ff453a; color: #fff; }
+.plate-pill.p-20 { background: #0a84ff; color: #fff; }
+.plate-pill.p-15 { background: #ffd60a; color: #000; }
+.plate-pill.p-10 { background: #30d158; color: #000; }
+.plate-pill.p-5 { background: #e5e5ea; color: #000; }
+
+/* Weekly sets per muscle group */
+.muscle-bars { display: flex; flex-direction: column; gap: 9px; margin-top: 10px; }
+.muscle-row { display: grid; grid-template-columns: 92px 1fr 28px; align-items: center; gap: 10px; font-size: 13px; }
+.muscle-name { font-weight: 650; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.muscle-track { height: 10px; border-radius: 999px; background: var(--fill-2); overflow: hidden; }
+.muscle-fill { display: block; height: 100%; border-radius: inherit; transition: width .5s var(--ease); }
+.muscle-fill.low { background: var(--warn); }
+.muscle-fill.ok { background: var(--good); }
+.muscle-fill.high { background: #5ac8fa; }
+.muscle-val { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
+.muscle-val.low { color: var(--warn); }
+.muscle-val.ok { color: var(--good); }
+.muscle-val.high { color: #5ac8fa; }
 /* Odd number of inputs (e.g. weight + distance + time): the last one takes the full row. */
 .set-form .field:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
 .ex-note { margin: -4px 0 10px; }
