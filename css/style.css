@@ -677,12 +677,15 @@ main > .chips.scroll { margin-left: -16px; margin-right: -16px; padding: 0 16px 
 }
 .set-pill.goal { box-shadow: inset 0 0 0 1.5px var(--accent-line); }
 .set-pill.up { background: var(--accent); color: var(--accent-ink); }
+.set-pill.warmup { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 
 .set-list { list-style: none; margin: 12px 0 0; padding: 0; }
-.set-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.set-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.set-list li.is-warmup b { color: var(--text-2); font-weight: 600; }
 .set-no {
   display: inline-grid;
   place-items: center;
+  flex-shrink: 0;
   width: 26px;
   height: 26px;
   border-radius: 50%;
@@ -691,15 +694,41 @@ main > .chips.scroll { margin-left: -16px; margin-right: -16px; padding: 0 16px 
   font-size: 12px;
   font-weight: 800;
 }
-.badge { padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; }
+.set-no.warmup { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.badge { padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .badge.beat { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
 .badge.hit { color: var(--accent-text); background: var(--accent-soft); }
 .badge.miss { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.badge.warmup { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.badge.rir { color: var(--text-2); background: var(--fill-2); }
 
 .set-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
 .set-form .log-btn { grid-column: 1 / -1; min-height: 54px; font-size: 16px; }
+.set-form .log-btn.warmup-log { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
 .set-form .tut-btn { grid-column: 1 / -1; min-height: 48px; font-variant-numeric: tabular-nums; }
 .set-form .tut-btn.running { background: var(--accent-soft); color: var(--accent); }
+.set-mode-row {
+  grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+  padding: 3px; border-radius: 999px; background: var(--fill-2); border: 1px solid var(--border);
+}
+.mode-chip {
+  min-height: 34px; border: 0; border-radius: 999px; background: none;
+  color: var(--muted); font-size: 13px; font-weight: 700; transition: background .18s var(--ease), color .18s var(--ease);
+}
+.mode-chip.active { background: var(--seg-thumb); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .2); }
+.mode-chip.warmup.active { color: var(--warn); }
+.rir-row {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.rir-row[hidden] { display: none; }
+.rir-sub { opacity: .75; font-size: 11px; }
+.rir-chips { display: flex; gap: 5px; }
+.rir-chip {
+  min-width: 36px; height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 999px;
+  background: var(--fill-1); color: var(--muted); font-size: 12.5px; font-weight: 750; font-variant-numeric: tabular-nums;
+  transition: background .16s var(--ease), color .16s var(--ease), border-color .16s var(--ease);
+}
+.rir-chip.active { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
 /* Odd number of inputs (e.g. weight + distance + time): the last one takes the full row. */
 .set-form .field:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
 .ex-note { margin: -4px 0 10px; }

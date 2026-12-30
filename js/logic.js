@@ -262,11 +262,15 @@
   // Seconds per metre / per rep, so different amounts of work can still be compared.
   const pace = (s) => s.t / ((s.d || 0) + (s.r || 0) || 1);
 
-  // Most recent session of an exercise strictly before `date`.
+  // Warm-up sets are tracked separately so they never affect progressive overload, PRs or volume.
+  const isWarmup = (s) => !!s?.warmup;
+  const workingSets = (sets) => (sets || []).filter((s) => !s?.warmup);
+
+  // Most recent session of an exercise strictly before `date` (ignoring warm-up-only entries).
   function lastSession(workouts, exId, date) {
     let best = null;
     for (const w of workouts) {
-      if (w.exId !== exId || w.date >= date || !w.sets.length) continue;
+      if (w.exId !== exId || w.date >= date || !workingSets(w.sets).length) continue;
       if (!best || w.date > best.date || (w.date === best.date && w.ts > best.ts)) best = w;
     }
     return best;
@@ -285,7 +289,7 @@
   function overloadTargets(last, cfg, gym) {
     if (!last) return [];
     const fields = cfg.fields || 'wr';
-    return last.sets.map((s) => {
+    return workingSets(last.sets).map((s) => {
       const t = setTarget(s, cfg, fields, gym);
       if (fields === 'wr' && s.tut > 0 && t.w === s.w) t.tut = s.tut;
       return t;
@@ -339,25 +343,27 @@
   // (isDb(exId) says which) plus the ones the user added. Sorted, no repeats.
   function dumbbellWeights(workouts, isDb, extra = []) {
     const set = new Set(extra.filter((w) => w > 0).map(round2));
-    for (const s of workouts) if (isDb(s.exId)) for (const x of s.sets) if (x.w > 0) set.add(round2(x.w));
+    for (const s of workouts) if (isDb(s.exId)) for (const x of workingSets(s.sets)) if (x.w > 0) set.add(round2(x.w));
     return [...set].sort((a, b) => a - b);
   }
 
-  // The day's standout set: fastest pace, longest hold, or highest estimated 1RM.
+  // The day's standout set: fastest pace, longest hold, or highest estimated 1RM (working sets only when present).
   function bestSet(sets, fields = 'wr') {
-    return sets.reduce((a, b) => {
+    const list = workingSets(sets);
+    const pool = list.length ? list : sets;
+    return pool.reduce((a, b) => {
       if (fields === 't') return b.t > a.t ? b : a;
       if (isForTime(fields)) return pace(b) < pace(a) ? b : a;
       return e1rm(b.w, b.r) > e1rm(a.w, a.r) || (b.w === a.w && b.r > a.r) ? b : a;
     });
   }
 
-  // All-time best timed set before `date` (fastest pace, or longest hold).
+  // All-time best timed set before `date` (fastest pace, or longest hold; skips warm-ups).
   function bestTimed(workouts, exId, fields, date) {
     let best = null;
     for (const s of workouts) {
       if (s.exId !== exId || s.date >= date) continue;
-      for (const set of s.sets) {
+      for (const set of workingSets(s.sets)) {
         if (!(set.t > 0)) continue;
         const better = !best || (fields === 't' ? set.t > best.set.t : pace(set) < pace(best.set));
         if (better) best = { set, date: s.date };
@@ -366,14 +372,14 @@
     return best;
   }
 
-  // Reps done at exactly this weight before `date`: every set from the most recent
+  // Reps done at exactly this weight before `date`: every working set from the most recent
   // session that used it, plus the all-time best.
   function repsAtWeight(workouts, exId, w, date) {
     let last = null;
     let best = null;
     for (const s of workouts) {
       if (s.exId !== exId || s.date >= date) continue;
-      const reps = s.sets.filter((set) => set.w === w).map((set) => set.r);
+      const reps = workingSets(s.sets).filter((set) => set.w === w).map((set) => set.r);
       if (!reps.length) continue;
       if (!last || s.date > last.date || (s.date === last.date && s.ts > last.ts)) last = { date: s.date, ts: s.ts, reps };
       const top = Math.max(...reps);
@@ -391,7 +397,7 @@
     let mostReps = null;
     for (const s of workouts) {
       if (s.exId !== exId) continue;
-      for (const set of s.sets) {
+      for (const set of workingSets(s.sets)) {
         if (!heaviest || set.w > heaviest.w || (set.w === heaviest.w && set.r > heaviest.r)) heaviest = { ...set, date: s.date };
         const v = e1rm(set.w, set.r);
         if (v && (!best1rm || v > best1rm.v)) best1rm = { ...set, v, date: s.date };
@@ -423,8 +429,9 @@
   function liftSeries(workouts, exId, fields = 'wr') {
     const byDate = new Map();
     for (const w of workouts) {
-      if (w.exId !== exId || !w.sets.length) continue;
-      const best = bestSet(w.sets, fields);
+      const work = workingSets(w.sets);
+      if (w.exId !== exId || !work.length) continue;
+      const best = bestSet(work, fields);
       let y;
       if (fields === 'wr') y = best.w > 0 ? e1rm(best.w, best.r) : best.r;
       else y = best.t;
@@ -443,7 +450,7 @@
     const byEx = new Map(); // exId → [{ date, v }] best e1RM per session date, sorted
     for (const w of workouts) {
       let v = 0;
-      for (const s of w.sets) if (s.w > 0 && s.r > 0 && !s.t) v = Math.max(v, e1rm(s.w, s.r));
+      for (const s of workingSets(w.sets)) if (s.w > 0 && s.r > 0 && !s.t) v = Math.max(v, e1rm(s.w, s.r));
       if (!v) continue;
       const list = byEx.get(w.exId) || [];
       const same = list.find((x) => x.date === w.date);
@@ -480,7 +487,7 @@
     for (const w of workouts) {
       if (w.date < first || w.date > today) continue;
       const i = Math.floor(daysBetween(first, w.date) / 7);
-      for (const s of w.sets) if (s.w > 0 && s.r > 0) out[i].y += s.w * s.r;
+      for (const s of workingSets(w.sets)) if (s.w > 0 && s.r > 0) out[i].y += s.w * s.r;
     }
     out.forEach((p) => { p.y = Math.round(p.y); });
     return out;
@@ -982,7 +989,7 @@
     ...DATA, DAY_TYPES,
     ymd, parseYmd, addDays, addMonths, daysBetween, hmToMin, atTime, fmtDate, relDay, fmtClock, fmt12, fmtW, fmtL, fmtDur, parseDur, round2,
     dayTotals, savedFoods, offFood, usdaFood, ifctFood, pieceInfo, barcodeValid, upcEtoA, gtin14, barcodeVariants,
-    exerciseCfg, isForTime, lastSession, overloadTargets, nextWeight, tutSecs, compareTut, isDumbbell, dumbbellWeights, bestSet, bestTimed, repsAtWeight, e1rm, personalBests, compareSet,
+    exerciseCfg, isForTime, isWarmup, workingSets, lastSession, overloadTargets, nextWeight, tutSecs, compareTut, isDumbbell, dumbbellWeights, bestSet, bestTimed, repsAtWeight, e1rm, personalBests, compareSet,
     parseHeartRate, stepsTotal, nativeReminders,
     waterReminder, suppSlots, findTaken, membershipStatus, buildICS,
     sha256Hex, makePassword, checkPassword,

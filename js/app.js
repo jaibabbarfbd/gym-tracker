@@ -107,6 +107,7 @@
     foodCat: 'All', foodPick: null, foodQty: 1, foodPieces: null, foodUnit: 'serving',
     foodGroup: 'indian', foodView: 'list', foodQuery: '', foodNote: '', web: null, productDraft: null, productNote: '', // food sheet
     unlocked: new Set(), hiddenAt: 0,
+    setWarmup: {}, setRir: {}, // per-entry set form choices (Main vs Warm-up, optional RIR)
     friendsAt: 0, friendsBusy: false, // last time friends' statuses were fetched
     progressEx: null, progressDaily: 'protein', progressTab: 'body', // Progress tab choices
     photoAngle: 'front', photoCam: null, photoFacing: 'user', photoTimer: 0, photoGhost: true, photoCountdown: 0, photoSyncStatus: '', photoSyncError: '',
@@ -148,6 +149,15 @@
     ].filter(Boolean).join(' ');
     return `${work} in ${L.fmtDur(s.t)}`;
   }
+  const rirLabel = (r) => (r >= 4 ? '4+' : String(r));
+  const rirText = (s) => (s?.rir != null ? `RIR ${rirLabel(s.rir)}` : '');
+  const setCountText = (sets) => {
+    const work = L.workingSets(sets).length;
+    const warm = sets.length - work;
+    if (warm && work) return `${warm} warm-up + ${plural(work, 'set')}`;
+    if (warm) return `${warm} warm-up ${warm === 1 ? 'set' : 'sets'}`;
+    return plural(work, 'set');
+  };
   const topSet = (sets, ex) => L.bestSet(sets, fieldsOf(ex));
 
   const DAY_META = {
@@ -639,7 +649,8 @@
       ${done.length
         ? `<ul class="list compact">${done.map((e) => {
           const ex = exById(p, e.exId);
-          return `<li><span class="grow">${esc(ex.name)}</span><span class="muted small">${plural(e.sets.length, 'set')} · best ${setText(topSet(e.sets, ex), ex)}</span></li>`;
+          const hasWork = L.workingSets(e.sets).length > 0;
+          return `<li><span class="grow">${esc(ex.name)}</span><span class="muted small">${setCountText(e.sets)}${hasWork ? ` · best ${setText(topSet(e.sets, ex), ex)}` : ''}</span></li>`;
         }).join('')}</ul>`
         : usual || '<p class="muted">Nothing logged yet today.</p>'}
       <button class="btn ${usual ? '' : 'primary '}block" data-action="tab" data-tab="workout">${done.length ? 'Continue workout' : usual ? 'Do something else' : 'Start workout'}</button>
@@ -842,9 +853,16 @@
     const tutOn = lift && p.tut.on;
     const tutText = (s) => (tutOn && s.tut != null ? ` · ⏱ ${s.tut}s` : '');
 
+    const workSets = L.workingSets(entry.sets);
+    const warmCount = entry.sets.length - workSets.length;
+    const isWarm = !!ui.setWarmup[entry.id];
+    const selRir = ui.setRir[entry.id] ?? null;
+
     if (ui.openEx !== entry.exId) {
-      const tutTotal = tutOn ? entry.sets.reduce((a, s) => a + (s.tut || 0), 0) : 0;
-      const summary = entry.sets.length ? `${plural(entry.sets.length, 'set')} · best ${setText(topSet(entry.sets, ex), ex)}${tutTotal ? ` · ⏱ ${L.fmtDur(tutTotal)} under tension` : ''}` : 'No sets yet';
+      const tutTotal = tutOn ? workSets.reduce((a, s) => a + (s.tut || 0), 0) : 0;
+      const summary = entry.sets.length
+        ? `${setCountText(entry.sets)}${workSets.length ? ` · best ${setText(topSet(entry.sets, ex), ex)}` : ''}${tutTotal ? ` · ⏱ ${L.fmtDur(tutTotal)} under tension` : ''}`
+        : 'No sets yet';
       return `<section class="card ex-card" id="ex-${esc(entry.exId)}">
         <button class="ex-head" data-action="toggle-ex" data-ex="${esc(entry.exId)}">
           <div><h3>${esc(ex.name)}</h3><div class="muted small">${summary}</div></div><span class="chev">▾</span>
@@ -852,8 +870,8 @@
       </section>`;
     }
 
-    // Prefill with the next set's goal; first time ever, use the exercise's defaults.
-    const next = targets[entry.sets.length] || entry.sets[entry.sets.length - 1] || targets[targets.length - 1]
+    // Prefill with the next working set's goal; first time ever, use the exercise's defaults.
+    const next = targets[workSets.length] || workSets[workSets.length - 1] || targets[targets.length - 1] || entry.sets[entry.sets.length - 1]
       || { w: ex.w ?? '', r: ex.r ?? '', d: ex.d ?? '', t: '' };
     const bumped = targets.find((t) => t.up);
     const build = targets.find((t) => t.build)?.build;
@@ -891,7 +909,7 @@
     const reference = last
       ? `<div class="ref">
           <div class="ref-label">Last time · ${L.fmtDate(last.date)} <span class="muted">(${L.relDay(last.date, entry.date)})</span></div>
-          <div class="sets-line">${last.sets.map((s) => `<span class="set-pill">${setText(s, ex)}${tutText(s)}</span>`).join('')}</div>
+          <div class="sets-line">${last.sets.map((s) => `<span class="set-pill${s.warmup ? ' warmup' : ''}">${s.warmup ? 'W ' : ''}${setText(s, ex)}${s.rir != null ? ` · ${rirText(s)}` : ''}${tutText(s)}</span>`).join('')}</div>
         </div>
         <div class="ref goal">
           <div class="ref-label">🎯 Today's goal</div>
@@ -901,13 +919,22 @@
         </div>`
       : `<div class="ref"><div class="muted">First time logging this. Set a baseline and next session you'll get a target to beat.</div></div>`;
 
+    let workIdx = 0;
+    let warmIdx = 0;
     const sets = entry.sets.map((s, i) => {
-      const c = L.compareSet(s, targets[i], f);
+      if (s.warmup) {
+        warmIdx++;
+        return `<li class="is-warmup"><span class="set-no warmup">W</span><b class="grow">${setText(s, ex)}${tutText(s)}</b><span class="badge warmup">Warm-up</span>
+          <button class="icon-btn small" data-action="del-set" data-id="${entry.id}" data-i="${i}" aria-label="Delete warm-up set ${warmIdx}">✕</button></li>`;
+      }
+      const wi = workIdx++;
+      const c = L.compareSet(s, targets[wi], f);
       const badge = c ? `<span class="badge ${c}">${{ beat: 'Beat ▲', hit: 'Hit ✓', miss: 'Missed ▼' }[c]}</span>` : '';
-      const ct = tutOn ? L.compareTut(s, targets[i]) : null;
+      const ct = tutOn ? L.compareTut(s, targets[wi]) : null;
       const tutBadge = ct ? `<span class="badge ${ct}" title="Time under tension vs last time">⏱ ${{ beat: '▲', hit: '✓', miss: '▼' }[ct]}</span>` : '';
-      return `<li><span class="set-no">${i + 1}</span><b class="grow">${setText(s, ex)}${tutText(s)}</b>${badge}${tutBadge}
-        <button class="icon-btn small" data-action="del-set" data-id="${entry.id}" data-i="${i}" aria-label="Delete set ${i + 1}">✕</button></li>`;
+      const rirBadge = s.rir != null ? `<span class="badge rir" title="Reps in reserve">${rirText(s)}</span>` : '';
+      return `<li><span class="set-no">${wi + 1}</span><b class="grow">${setText(s, ex)}${tutText(s)}</b>${rirBadge}${badge}${tutBadge}
+        <button class="icon-btn small" data-action="del-set" data-id="${entry.id}" data-i="${i}" aria-label="Delete set ${wi + 1}">✕</button></li>`;
     }).join('');
 
     const id = entry.id;
@@ -917,6 +944,13 @@
     if (f.includes('r')) inputs.push(stepper(`r-${id}`, 'r', ex.unit === 'cal' ? 'Calories' : 'Reps', next.r ?? '', 1, 'inputmode="numeric" step="1" min="1" max="1000" required'));
     if (f.includes('t')) inputs.push(stepper(`t-${id}`, 't', 'Time (m:ss)', next.t ? L.fmtDur(next.t) : '', 5, 'inputmode="numeric" placeholder="4:05" required data-time', 'text'));
     const subtitle = lift ? `${cfg.repMin}–${cfg.repMax} reps${cfg.inc ? (gym ? ' · next dumbbell up' : ` · +${L.fmtW(cfg.inc)} kg steps`) : ''}` : f === 't' ? 'Time' : 'For time';
+    const rirRow = lift ? `<div class="rir-row" id="rir-row-${id}"${isWarm ? ' hidden' : ''}>
+      <span class="muted small">RIR <span class="rir-sub">(optional)</span></span>
+      <div class="rir-chips" role="group" aria-label="Reps in reserve">
+        ${[0, 1, 2, 3, 4].map((v) => `<button type="button" class="rir-chip${selRir === v ? ' active' : ''}" data-action="set-rir" data-id="${id}" data-v="${v}" aria-pressed="${selRir === v}">${rirLabel(v)}</button>`).join('')}
+      </div>
+    </div>` : '';
+    const logLabel = isWarm ? `Log warm-up W${warmCount + 1}` : `Log set ${workSets.length + 1}`;
 
     return `<section class="card ex-card open" id="ex-${esc(entry.exId)}">
       <button class="ex-head" data-action="toggle-ex" data-ex="${esc(entry.exId)}">
@@ -928,8 +962,15 @@
       ${sets ? `<ol class="set-list">${sets}</ol>` : ''}
       <form class="set-form" data-form="set" data-id="${id}" autocomplete="off">
         ${inputs.join('')}
+        <input type="hidden" name="warmup" id="warmup-${id}" value="${isWarm ? '1' : '0'}">
+        ${lift ? `<input type="hidden" name="rir" id="rir-${id}" value="${selRir ?? ''}">` : ''}
+        <div class="set-mode-row" role="group" aria-label="Set type">
+          <button type="button" class="mode-chip${!isWarm ? ' active' : ''}" data-action="set-mode" data-id="${id}" data-mode="main" aria-pressed="${!isWarm}">Main set</button>
+          <button type="button" class="mode-chip warmup${isWarm ? ' active' : ''}" data-action="set-mode" data-id="${id}" data-mode="warmup" aria-pressed="${isWarm}">Warm-up</button>
+        </div>
+        ${rirRow}
         ${tutOn ? `<button type="button" class="btn tut-btn${ui.setRun?.id === id && !ui.setRun.end ? ' running' : ''}" id="tut-${id}" data-action="tut-toggle" data-id="${id}">${tutLabel(id)}</button>` : ''}
-        <button class="btn primary log-btn">Log set ${entry.sets.length + 1}</button>
+        <button class="btn ${isWarm ? 'warmup-log' : 'primary'} log-btn" id="log-btn-${id}" data-work="${workSets.length + 1}" data-warm="${warmCount + 1}">${logLabel}</button>
       </form>
       <div class="hint small" id="hint-${id}">${lift ? weightHint(p, entry, next.w) : timedHint(p, entry, ex, f)}</div>
       <div class="ex-actions">
@@ -1163,7 +1204,7 @@
 
   function liftCard(p) {
     const recent = new Map();
-    for (const w of p.workouts) if (w.sets.length && (recent.get(w.exId) || '') < w.date) recent.set(w.exId, w.date);
+    for (const w of p.workouts) if (L.workingSets(w.sets).length && (recent.get(w.exId) || '') < w.date) recent.set(w.exId, w.date);
     const ids = [...recent].sort((a, b) => b[1].localeCompare(a[1])).map(([id]) => id);
     if (!ids.length) {
       return '<section class="card"><h2>Strength</h2><p class="muted">Log a workout and your strength trend shows up here.</p></section>';
@@ -1172,7 +1213,7 @@
     const ex = exById(p, exId);
     const f = fieldsOf(ex);
     const series = L.liftSeries(p.workouts, exId, f);
-    const weighted = f === 'wr' && p.workouts.some((w) => w.exId === exId && w.sets.some((s) => s.w > 0));
+    const weighted = f === 'wr' && p.workouts.some((w) => w.exId === exId && L.workingSets(w.sets).some((s) => s.w > 0));
     const fmtY = f === 'wr' ? (weighted ? (v) => `${L.fmtW(Math.round(v * 10) / 10)} kg` : (v) => `${Math.round(v)} reps`) : (v) => L.fmtDur(v);
     const lowerBetter = L.isForTime(f);
     const caption = f === 'wr'
@@ -1738,21 +1779,23 @@
     let tiles = '';
     if (sessions.length && f === 'wr') {
       const pb = L.personalBests(p.workouts, exId);
-      tiles = tile('Heaviest', setText(pb.heaviest, ex), L.fmtDate(pb.heaviest.date))
-        + (pb.best1rm ? tile('Est. 1-rep max', `${L.fmtW(pb.best1rm.v)} kg`, setText(pb.best1rm, ex)) : '')
-        + tile('Most reps', setText(pb.mostReps, ex), L.fmtDate(pb.mostReps.date));
+      if (pb.heaviest) {
+        tiles = tile('Heaviest', setText(pb.heaviest, ex), L.fmtDate(pb.heaviest.date))
+          + (pb.best1rm ? tile('Est. 1-rep max', `${L.fmtW(pb.best1rm.v)} kg`, setText(pb.best1rm, ex)) : '')
+          + tile('Most reps', setText(pb.mostReps, ex), L.fmtDate(pb.mostReps.date));
+      }
     } else if (sessions.length) {
       const best = L.bestTimed(p.workouts, exId, f, '9999-12-31');
-      const totalSets = sessions.reduce((n, s) => n + s.sets.length, 0);
+      const totalSets = sessions.reduce((n, s) => n + L.workingSets(s.sets).length, 0);
       tiles = (best ? tile(f === 't' ? 'Longest' : 'Best', setText(best.set, ex), L.fmtDate(best.date)) : '')
         + tile('Sessions', sessions.length, plural(totalSets, 'set'))
         + tile('Last', L.relDay(sessions[0].date, today()), L.fmtDate(sessions[0].date));
     }
     const body = sessions.length
-      ? `<div class="tiles">${tiles}</div>
+      ? `${tiles ? `<div class="tiles">${tiles}</div>` : ''}
         <ul class="history">${sessions.map((s) => `<li>
           <div class="history-date"><b>${L.fmtDate(s.date)}</b><span class="muted small">${L.relDay(s.date, today())}</span></div>
-          <div class="sets-line">${s.sets.map((x) => `<span class="set-pill">${setText(x, ex)}</span>`).join('')}</div>
+          <div class="sets-line">${s.sets.map((x) => `<span class="set-pill${x.warmup ? ' warmup' : ''}">${x.warmup ? 'W ' : ''}${setText(x, ex)}${x.rir != null ? ` · ${rirText(x)}` : ''}</span>`).join('')}</div>
         </li>`).join('')}</ul>`
       : '<p class="muted">No sets logged yet.</p>';
     return `<div class="sheet-head"><h2>${esc(ex.name)}</h2><button class="icon-btn" data-action="close-sheet" aria-label="Close">✕</button></div>${body}`;
@@ -2676,13 +2719,16 @@
     if ('d' in set && !(set.d > 0)) return toast('Enter the distance in metres.');
     if ('r' in set && !(set.r > 0)) return toast(`Enter the ${ex.unit === 'cal' ? 'calories' : 'reps'}.`);
     if (!set.t) return toast('Enter a time like 4:05 (or just type 405).');
+    const warmup = fd.get('warmup') === '1';
+    if (warmup) set.warmup = true;
 
-    const prev = L.bestTimed(p.workouts, entry.exId, fields, L.addDays(entry.date, 1));
+    const prev = warmup ? null : L.bestTimed(p.workouts, entry.exId, fields, L.addDays(entry.date, 1));
     entry.sets.push(set);
     save();
     render();
-    buzz(25);
+    buzz(warmup ? 15 : 25);
     queuePublish(p); // the streak may change
+    if (warmup) return toast('Warm-up set logged');
     if (p.restTimer.on) startRest(p.restTimer.secs);
     if (prev && L.compareSet(set, prev.set, fields) === 'beat') {
       toast(`⚡ New best on ${esc(ex.name)}: ${esc(setText(set, ex))}`);
@@ -3982,6 +4028,42 @@
       render();
       toast(`Got it: after ${L.fmtW(+el.dataset.from)} kg comes ${L.fmtW(+el.dataset.to)} kg`);
     },
+    'set-mode'(el) {
+      const id = el.dataset.id;
+      const warm = el.dataset.mode === 'warmup';
+      ui.setWarmup[id] = warm;
+      const inp = $(`#warmup-${id}`);
+      if (inp) inp.value = warm ? '1' : '0';
+      const row = el.closest('.set-mode-row');
+      if (row) {
+        row.querySelectorAll('.mode-chip').forEach((b) => {
+          const on = b.dataset.mode === el.dataset.mode;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', on);
+        });
+      }
+      const rirRow = $(`#rir-row-${id}`);
+      if (rirRow) rirRow.hidden = warm;
+      const btn = $(`#log-btn-${id}`);
+      if (btn) {
+        btn.classList.toggle('primary', !warm);
+        btn.classList.toggle('warmup-log', warm);
+        btn.textContent = warm ? `Log warm-up W${btn.dataset.warm}` : `Log set ${btn.dataset.work}`;
+      }
+    },
+    'set-rir'(el) {
+      const id = el.dataset.id;
+      const v = +el.dataset.v;
+      const next = ui.setRir[id] === v ? null : v;
+      ui.setRir[id] = next;
+      const inp = $(`#rir-${id}`);
+      if (inp) inp.value = next == null ? '' : String(next);
+      el.closest('.rir-chips')?.querySelectorAll('.rir-chip').forEach((b) => {
+        const on = next != null && +b.dataset.v === next;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on);
+      });
+    },
     'del-set'(el) {
       const entry = me().workouts.find((w) => w.id === el.dataset.id);
       if (!entry) return;
@@ -4237,21 +4319,28 @@
       const w = L.round2(+fd.get('w') || 0);
       const r = Math.round(+fd.get('r'));
       if (!(r > 0) || w < 0) return;
+      const warmup = fd.get('warmup') === '1';
+      const rawRir = fd.get('rir');
+      const rir = !warmup && rawRir != null && rawRir !== '' ? Math.max(0, Math.min(10, Math.round(+rawRir))) : null;
 
-      const prevBest1rm = L.personalBests(p.workouts, entry.exId).best1rm;
-      const prevAtWeight = L.repsAtWeight(p.workouts, entry.exId, w, L.addDays(entry.date, 1)).best;
+      const prevBest1rm = warmup ? null : L.personalBests(p.workouts, entry.exId).best1rm;
+      const prevAtWeight = warmup ? null : L.repsAtWeight(p.workouts, entry.exId, w, L.addDays(entry.date, 1)).best;
       const set = { w, r };
+      if (warmup) set.warmup = true;
+      else if (rir != null) set.rir = rir;
       const run = ui.setRun?.id === entry.id ? ui.setRun : null;
       if (run) {
-        if (p.tut.on) set.tut = L.tutSecs((run.end || Date.now()) - run.start, p.tut.trimStart, p.tut.trimEnd);
+        if (p.tut.on && !warmup) set.tut = L.tutSecs((run.end || Date.now()) - run.start, p.tut.trimStart, p.tut.trimEnd);
         ui.setRun = null;
         stopSetTimer();
       }
       entry.sets.push(set);
+      if (!warmup) ui.setRir[entry.id] = null;
       save();
       render();
-      buzz(25);
+      buzz(warmup ? 15 : 25);
       queuePublish(p); // the streak may change
+      if (warmup) return toast('Warm-up set logged');
       if (p.restTimer.on) startRest(p.restTimer.secs);
 
       const v = L.e1rm(w, r);

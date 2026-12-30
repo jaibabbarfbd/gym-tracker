@@ -94,6 +94,36 @@ test('compareTut scores a set against the target time under tension', () => {
 
 const me80 = { sex: 'm', age: 25, height: 178, weight: 80, activity: 'moderate' };
 
+test('warmup sets are excluded from overload targets, PRs, volume and history helpers', () => {
+  const mixed = {
+    id: 'w1', exId: 'bench', date: '2026-12-01', ts: 1,
+    sets: [
+      { w: 20, r: 15, warmup: true },
+      { w: 40, r: 8, warmup: true },
+      { w: 60, r: 10, rir: 2 },
+      { w: 60, r: 12, rir: 0 },
+    ],
+  };
+  const warmupOnly = {
+    id: 'w2', exId: 'bench', date: '2026-12-05', ts: 2,
+    sets: [{ w: 20, r: 10, warmup: true }],
+  };
+  assert.equal(L.workingSets(mixed.sets).length, 2);
+  assert.equal(L.lastSession([mixed, warmupOnly], 'bench', '2026-12-10').id, 'w1');
+  assert.deepEqual(L.overloadTargets(mixed, cfg), [
+    { w: 60, r: 11, up: false },
+    { w: 62.5, r: 8, up: true },
+  ]);
+  const pb = L.personalBests([mixed], 'bench');
+  assert.equal(pb.mostReps.r, 12); // warm-up 15 reps ignored
+  assert.equal(pb.heaviest.w, 60);
+  const raw = L.repsAtWeight([mixed], 'bench', 20, '2026-12-10');
+  assert.equal(raw.last, null);
+  const vol = L.weeklyVolume([mixed], '2026-12-01', 1);
+  assert.equal(vol[0].y, 60 * 10 + 60 * 12); // warm-up volume ignored
+  assert.deepEqual(L.liftSeries([mixed, warmupOnly], 'bench', 'wr'), [{ x: '2026-12-01', y: L.e1rm(60, 12) }]);
+});
+
 test('bmr uses Mifflin-St Jeor', () => {
   assert.equal(L.bmr(me80), 10 * 80 + 6.25 * 178 - 5 * 25 + 5); // 1792.5
   assert.equal(L.bmr({ ...me80, sex: 'f' }), 1792.5 - 166);
