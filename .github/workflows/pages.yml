@@ -5,9 +5,8 @@
 name: Website
 
 on:
-  # Auto-deploys paused for now (preparing Play Store launch). Uncomment to resume:
-  # push:
-  #   branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

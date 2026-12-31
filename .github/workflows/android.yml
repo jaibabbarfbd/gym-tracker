@@ -6,8 +6,7 @@
 name: Android app
 
 on:
-  # Auto-deploys paused for now (preparing Play Store launch). Uncomment to resume:
-  # push:
+  push:
   workflow_dispatch:
     inputs:
       build_aab:
