@@ -2068,8 +2068,8 @@
 
   // ---------- Online foods (Open Food Facts, then USDA FoodData Central) ----------
   const OFF_FIELDS = 'code,product_name,product_name_en,generic_name,brands,serving_size,serving_quantity,quantity,nutriments';
-  // Optional personal key (https://fdc.nal.usda.gov/api-key-signup.html) replaces DEMO_KEY for higher limits.
-  const USDA_KEY = encodeURIComponent(window.USDA_API_KEY || 'DEMO_KEY');
+  // USDA FoodData Central read-only API key (3,600 req/hr).
+  const USDA_KEY = encodeURIComponent(window.USDA_API_KEY || 'PpzHdM9MRPtFLbCW8QK6hh67f8L6PqGknwq9fFPH');
   const USDA_SEARCH = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${USDA_KEY}&dataType=Branded`;
   // Whole foods (raw and cooked ingredients, per 100 g), which Open Food Facts mostly lacks.
   const USDA_WHOLE = `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${USDA_KEY}&dataType=Foundation,SR%20Legacy&pageSize=12`;
@@ -2099,9 +2099,8 @@
     }
   }
 
-  // Packaged foods from Open Food Facts (India first, falling back to World even if India errors)
-  // in `items`, whole foods from USDA in `whole`, and USDA Branded fallback in `branded` when OFF
-  // returns fewer than 5 complete hits.
+  // Searches USDA Whole + USDA Branded + Open Food Facts in parallel (India → World fallback)
+  // so blocked OFF search never stalls USDA results.
   const webCache = new Map();
   let webCtrl = null;
   async function searchFoodsOnline(q) {
@@ -2111,31 +2110,30 @@
     const ctrl = (webCtrl = new AbortController());
     const wholeP = getJson(`${USDA_WHOLE}&query=${encodeURIComponent(q)}`, ctrl.signal)
       .then(({ ok, json }) => (ok ? dedupeFoods((json.foods || []).map(L.usdaFood).filter(complete)).slice(0, 10) : null), () => null);
-    let items = null;
-    for (const host of ['in', 'world']) {
-      try {
-        const { ok, json } = await getJson(`https://${host}.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=24&fields=${OFF_FIELDS}`, ctrl.signal);
-        if (!ok) continue;
-        const parsed = dedupeFoods((json.products || []).map(L.offFood).filter(Boolean));
-        if (parsed.length) { items = parsed; break; }
-        items = [];
-      } catch (e) {
-        if (ctrl.signal.aborted) break;
+    const brandedP = getJson(`${USDA_SEARCH}&pageSize=12&query=${encodeURIComponent(q)}`, ctrl.signal)
+      .then(({ ok, json }) => (ok ? dedupeFoods((json.foods || []).map(L.usdaFood).filter(complete)).slice(0, 12) : null), () => null);
+    const offP = (async () => {
+      for (const host of ['in', 'world']) {
+        try {
+          const { ok, json } = await getJson(`https://${host}.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=24&fields=${OFF_FIELDS}`, ctrl.signal);
+          if (!ok) continue;
+          const parsed = dedupeFoods((json.products || []).map(L.offFood).filter(Boolean));
+          if (parsed.length) {
+            parsed.sort((a, b) => complete(b) - complete(a)); // complete labels first
+            return parsed;
+          }
+          return [];
+        } catch (e) {
+          if (ctrl.signal.aborted) return null;
+        }
       }
-    }
-    if (items) items.sort((a, b) => complete(b) - complete(a)); // complete labels first
-    let branded = null;
-    if (!ctrl.signal.aborted && (!items || items.filter(complete).length < 5)) {
-      branded = await getJson(`${USDA_SEARCH}&pageSize=12&query=${encodeURIComponent(q)}`, ctrl.signal)
-        .then(({ ok, json }) => (ok ? dedupeFoods((json.foods || []).map(L.usdaFood).filter(complete)).slice(0, 10) : null), () => null);
-    } else {
-      branded = [];
-    }
-    const whole = await wholeP;
+      return null;
+    })();
+    const [whole, branded, items] = await Promise.all([wholeP, brandedP, offP]);
     if (ctrl.signal.aborted) return { status: 'aborted', items: [], whole: [], branded: [] };
     if (!items && !whole && !branded) return { status: 'error', items: [], whole: [], branded: [] };
     const found = { items: items || [], whole: whole || [], branded: branded || [] };
-    if (items && whole && branded) webCache.set(key, found); // a half-failed search is tried again next time
+    if (whole && branded) webCache.set(key, found); // cache even when OFF search is temporarily blocked
     return { status: 'done', ...found };
   }
   // Online results as listed: whole foods, packaged (OFF), then branded (USDA). Rows point into this list by index.
